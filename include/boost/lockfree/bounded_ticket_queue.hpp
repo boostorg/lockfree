@@ -75,20 +75,31 @@ struct single_consumer_tag
  *  number).  Producers and consumers coordinate solely by
  *  advancing this ticket.
  *
- *  The data structure is linearizable.
+ *  The data structure is linearizable in single-producer/
+ *  single-consumer configuration (`single_producer<true>` and
+ *  `single_consumer<true>`).
  *
  *  \par Caveats
- *  - **Multi-producer push is not lock-free.** A concurrent
- *    producer that has claimed a slot via CAS but is then
- *    suspended can block all other producers once the ring
- *    buffer wraps around to that slot.  In practice preemption
- *    is brief, but hard real-time systems should prefer a
+ *  - **Multiple producers.** Pop may return false even
+ *    though the queue is not empty, including when a push
+ *    has already completed and no element has been removed
+ *    since.  A producer suspended during push can also
+ *    prevent other threads from making progress.  Callers
+ *    that cannot tolerate a spurious failure must retry
+ *    pop; hard real-time systems should prefer a
  *    single-producer configuration.
- *  - **Multi-consumer pop is not lock-free.** Symmetric
- *    stall risk as multi-producer push.  Prefer
- *    `single_consumer<true>` for hard real-time.
- *  - **Unfairness.** The CAS-based slot reservation provides no
- *    FIFO or fairness guarantee.
+ *  - **Multiple consumers.** Push may return false even
+ *    though the queue is not full, including when a pop has
+ *    already completed and no element has been added since.
+ *    A consumer suspended during pop can also prevent other
+ *    threads from making progress.  Callers that cannot
+ *    tolerate a spurious failure must retry push; hard
+ *    real-time systems should prefer a single-consumer
+ *    configuration.
+ *  - **Ordering and fairness.** When pushes overlap, their
+ *    elements may be delivered in a different order than
+ *    the pushes complete.  There is no fairness guarantee:
+ *    a thread may be overtaken by others repeatedly.
  *
  *  \par Policies
  *  - \ref boost::lockfree::capacity (optional):\n
@@ -98,9 +109,13 @@ struct single_consumer_tag
  *    Allocator used for the cell storage. Only valid when the
  *    capacity is specified at run time.
  *  - \ref boost::lockfree::single_producer (default \c false):\n
- *    If true, only one thread calls push.  Push becomes wait-free.
+ *    If true, only one thread calls push.  Push becomes
+ *    wait-free (bounded attempt; see Caveats for the
+ *    multi-consumer case).
  *  - \ref boost::lockfree::single_consumer (default \c false):\n
- *    If true, only one thread calls pop.  Pop becomes wait-free.
+ *    If true, only one thread calls pop.  Pop becomes
+ *    wait-free (bounded attempt; see Caveats for the
+ *    multi-producer case).
  *
  *  \par Requirements
  *  - T must be copy- or move-constructible, depending on which
@@ -338,7 +353,8 @@ public:
     /** Pushes a value to the queue.
      *
      *  \returns true if the value was pushed, false if the queue
-     *  is full.
+     *  is full.  With multiple consumers, false may also be
+     *  returned spuriously; see Caveats.
      *
      *  \note Thread-safe. Multiple producers may call push
      *  concurrently. Never allocates memory.
@@ -358,7 +374,8 @@ public:
     /** Pops an element from the queue.
      *
      *  \returns true if an element was popped, false if the queue
-     *  was empty.
+     *  was empty.  With multiple producers, false may also be
+     *  returned spuriously; see Caveats.
      */
     bool pop( T& ret )
     {
@@ -371,7 +388,9 @@ public:
      *            constructible from \c T&& and assignable from
      *            \c U.
      *  \returns true if an element was popped, false if the queue
-     *           was empty.
+     *           was empty.  In a multi-producer configuration,
+     *           false may also be returned on spurious failure;
+     *           see Caveats.
      */
 #if !defined( BOOST_NO_CXX20_HDR_CONCEPTS )
     template < typename U >
@@ -390,7 +409,9 @@ public:
     /** Pops an element, returning a std::optional<T>.
      *
      *  \returns std::optional containing the value on success,
-     *          std::nullopt if the queue is empty.
+     *          std::nullopt if no element was popped.  In a
+     *          multi-producer configuration, this may occur on
+     *          spurious failure; see Caveats.
      */
     std::optional< T > pop( uses_optional_t )
     {
@@ -406,7 +427,9 @@ public:
      *  \tparam U type to receive the popped value; T must be
      *            convertible to U.
      *  \returns std::optional&lt;U&gt; containing the value on
-     *           success, std::nullopt if the queue is empty.
+     *           success, std::nullopt if no element was popped.
+     *           In a multi-producer configuration, this may
+     *           occur on spurious failure; see Caveats.
      */
     template < typename U >
     std::optional< U > pop( uses_optional_t )
@@ -427,7 +450,9 @@ public:
      *  rvalue to the functor, and releases the slot for reuse
      *  once the functor returns.
      *
-     *  \returns true if an element was consumed.
+     *  \returns true if an element was consumed, false if none
+     *  was.  In a multi-producer configuration, false may also
+     *  be returned on spurious failure; see Caveats.
      */
     template < typename Functor >
     bool consume_one( Functor&& f )

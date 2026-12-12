@@ -125,7 +125,10 @@ _lockfree_ implements six lock-free data structures:
     [[[classref boost::lockfree::bounded_ticket_queue]]
      [a bounded multi-producer/multi-consumer queue based on the Dyukov turnstile
       (Vyukov bounded MPMC algorithm).  Configurable via `single_producer<>` and
-      `single_consumer<>` policy tags to obtain wait-free push or pop.]
+      `single_consumer<>` policy tags to obtain wait-free push or pop.  Linearizable
+      only in single-producer/single-consumer configuration; with multiple producers
+      pop may fail spuriously, and with multiple consumers push may fail spuriously
+      (see the class reference).]
     ]
 
     [[[classref boost::lockfree::mpsc_weak_queue]]
