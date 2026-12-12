@@ -125,10 +125,12 @@ _lockfree_ implements six lock-free data structures:
     [[[classref boost::lockfree::bounded_ticket_queue]]
      [a bounded multi-producer/multi-consumer queue based on the Dyukov turnstile
       (Vyukov bounded MPMC algorithm).  Configurable via `single_producer<>` and
-      `single_consumer<>` policy tags to obtain wait-free push or pop.  Linearizable
-      only in single-producer/single-consumer configuration; with multiple producers
-      pop may fail spuriously, and with multiple consumers push may fail spuriously
-      (see the class reference).]
+      `single_consumer<>` policy tags.  Operations without
+      `allow_spurious_failure` are linearizable but may block waiting for an
+      in-progress opposite-side operation to finish; passing
+      `allow_spurious_failure` opts a single operation into bounded-attempt
+      behavior which may fail spuriously with multiple producers (pop) or
+      multiple consumers (push) (see the class reference).]
     ]
 
     [[[classref boost::lockfree::mpsc_weak_queue]]
@@ -175,13 +177,32 @@ The data structures can be configured with [@boost:/libs/parameter/doc/html/inde
     ]
 
     [[[classref boost::lockfree::single_producer]]
-    [Configures a data structure for single-producer usage. When set to `true`, push
-     does not use a CAS and is wait-free. Only valid for [classref boost::lockfree::bounded_ticket_queue].]
+    [Configures a data structure for single-producer usage. When set to `true`, only
+     one thread may call push. Without `allow_spurious_failure`, push returns false
+     only if the queue is full but may block with multiple consumers waiting for an
+     in-progress pop to finish; with `allow_spurious_failure`, push never waits for
+     a specific pop and may fail spuriously (see
+     [classref boost::lockfree::bounded_ticket_queue]). Only valid for
+     [classref boost::lockfree::bounded_ticket_queue].]
     ]
 
     [[[classref boost::lockfree::single_consumer]]
-    [Configures a data structure for single-consumer usage. When set to `true`, pop
-     does not use a CAS and is wait-free. Only valid for [classref boost::lockfree::bounded_ticket_queue].]
+    [Configures a data structure for single-consumer usage. When set to `true`, only
+     one thread may call pop. Without `allow_spurious_failure`, pop returns false
+     only if the queue is empty but may block with multiple producers waiting for an
+     in-progress push to finish; with `allow_spurious_failure`, pop never waits for
+     a specific push and may fail spuriously (see
+     [classref boost::lockfree::bounded_ticket_queue]). Only valid for
+     [classref boost::lockfree::bounded_ticket_queue].]
+    ]
+
+    [[allow_spurious_failure]
+    [Token `boost::lockfree::allow_spurious_failure` passed as first argument to a
+     single operation of [classref boost::lockfree::bounded_ticket_queue] opts that
+     operation out of waiting for an in-progress opposite-side operation to finish:
+     it may then fail spuriously (bounded-attempt behavior). Only viable for push
+     with multiple consumers and for pop/consume operations with multiple
+     producers. The optional-returning pop also accepts it after `uses_optional`.]
     ]
 ]
 
