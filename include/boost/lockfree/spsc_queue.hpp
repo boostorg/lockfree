@@ -96,10 +96,11 @@ private:
             std::size_t ret = arg + 1;
             while ( BOOST_UNLIKELY( ret >= buffer_capacity_ ) ) {
                 ret -= buffer_capacity_;
-#if BOOST_COMP_GNUC || BOOST_COMP_CLANG
+#    if BOOST_COMP_GNUC || BOOST_COMP_CLANG
                 // Compiler barrier to prevent compilers from replacing the loop with a closed form
-                __asm__( "" : "+r"( ret ) );
-#endif
+                __asm__( ""
+                         : "+r"( ret ) );
+#    endif
             }
             return ret;
         }
@@ -141,10 +142,11 @@ private:
             std::size_t ret = arg + 1;
             while ( BOOST_UNLIKELY( ret >= buffer_capacity_ ) ) {
                 ret -= buffer_capacity_;
-#if BOOST_COMP_GNUC || BOOST_COMP_CLANG
+#    if BOOST_COMP_GNUC || BOOST_COMP_CLANG
                 // Compiler barrier to prevent compilers from replacing the loop with a closed form
-                __asm__( "" : "+r"( ret ) );
-#endif
+                __asm__( ""
+                         : "+r"( ret ) );
+#    endif
             }
             return ret;
         }

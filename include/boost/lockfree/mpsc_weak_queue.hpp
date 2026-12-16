@@ -489,7 +489,7 @@ public:
      */
 #if !defined( BOOST_NO_CXX20_HDR_CONCEPTS )
     template < typename U >
-        requires( std::is_constructible_v< U, T && > )
+        requires( std::is_constructible_v< U, T&& > )
 #else
     template < typename U, typename Enabler = std::enable_if_t< std::is_constructible< U, T&& >::value > >
 #endif
@@ -562,7 +562,7 @@ public:
      */
 #if !defined( BOOST_NO_CXX20_HDR_CONCEPTS )
     template < typename U >
-        requires( std::is_constructible_v< U, T && > )
+        requires( std::is_constructible_v< U, T&& > )
 #else
     template < typename U, typename Enabler = std::enable_if_t< std::is_constructible< U, T&& >::value > >
 #endif
