@@ -597,8 +597,8 @@ private:
     // ---- data members ----
 
     alignas( detail::cacheline_bytes ) storage_type storage_;
-    alignas( detail::cacheline_bytes ) detail::atomic< size_t > enqueue_pos_ { 0 };
-    alignas( detail::cacheline_bytes ) detail::atomic< size_t > dequeue_pos_ { 0 };
+    alignas( detail::hardware_destructive_interference_size ) detail::atomic< size_t > enqueue_pos_ { 0 };
+    alignas( detail::hardware_destructive_interference_size ) detail::atomic< size_t > dequeue_pos_ { 0 };
 #endif
 };
 

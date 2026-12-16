@@ -314,18 +314,18 @@ private:
         uint8_t byte;
     };
 
-    static constexpr size_t cacheline_bytes = detail::cacheline_bytes;
+    static constexpr size_t hardware_destructive_interference_size = detail::hardware_destructive_interference_size;
 
-    struct alignas( cacheline_bytes ) cache_aligned_value
+    struct alignas( hardware_destructive_interference_size ) cache_aligned_value
     {
         T value;
     };
 
     std::array< cache_aligned_value, 3 > m_buffer;
 
-    alignas( cacheline_bytes ) tagged_index m_write_index { 0 };
-    alignas( cacheline_bytes ) detail::atomic< tagged_index > m_available_index { 1 };
-    alignas( cacheline_bytes ) tagged_index m_read_index { 2 };
+    alignas( hardware_destructive_interference_size ) tagged_index m_write_index { 0 };
+    alignas( hardware_destructive_interference_size ) detail::atomic< tagged_index > m_available_index { 1 };
+    alignas( hardware_destructive_interference_size ) tagged_index m_read_index { 2 };
 #endif
 };
 

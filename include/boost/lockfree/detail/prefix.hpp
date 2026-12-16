@@ -33,6 +33,13 @@ inline_constexpr constexpr size_t cacheline_bytes = 128;
 inline_constexpr constexpr size_t cacheline_bytes = 64;
 #endif
 
+#if BOOST_ARCH_X86_64
+// account for adjacent-cache-line prefetching
+inline_constexpr constexpr size_t hardware_destructive_interference_size = 128;
+#else
+inline_constexpr constexpr size_t hardware_destructive_interference_size = cacheline_bytes;
+#endif
+
 }}} // namespace boost::lockfree::detail
 
 #if BOOST_ARCH_X86_64 || ( ( BOOST_ARCH_ARM >= BOOST_VERSION_NUMBER( 8, 0, 0 ) ) && !BOOST_PLAT_ANDROID )

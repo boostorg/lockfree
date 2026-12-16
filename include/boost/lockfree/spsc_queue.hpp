@@ -157,13 +157,13 @@ private:
 
     typedef std::conditional_t< has_capacity, compile_time_storage, runtime_storage > storage_type;
 
-    struct alignas( detail::cacheline_bytes ) producer_state
+    struct alignas( detail::hardware_destructive_interference_size ) producer_state
     {
         detail::atomic< size_t > write_index_ {};
         size_t                   cached_read_index_ = 0;
     };
 
-    struct alignas( detail::cacheline_bytes ) consumer_state
+    struct alignas( detail::hardware_destructive_interference_size ) consumer_state
     {
         detail::atomic< size_t > read_index_ {};
         size_t                   cached_write_index_ = 0;

@@ -658,10 +658,10 @@ public:
 
 private:
 #ifndef BOOST_DOXYGEN_INVOKED
-    atomic< handle_type > head_ {};
-    alignas( detail::cacheline_bytes ) handle_type tail_ {};
+    alignas( detail::hardware_destructive_interference_size ) atomic< handle_type > head_ {};
+    alignas( detail::hardware_destructive_interference_size ) handle_type tail_ {};
 
-    pool_t pool;
+    alignas( detail::hardware_destructive_interference_size ) pool_t pool;
 #endif
 };
 
