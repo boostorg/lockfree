@@ -157,6 +157,18 @@ private:
 
     typedef std::conditional_t< has_capacity, compile_time_storage, runtime_storage > storage_type;
 
+    struct alignas( detail::cacheline_bytes ) producer_state
+    {
+        detail::atomic< size_t > write_index_ {};
+        size_t                   cached_read_index_ = 0;
+    };
+
+    struct alignas( detail::cacheline_bytes ) consumer_state
+    {
+        detail::atomic< size_t > read_index_ {};
+        size_t                   cached_write_index_ = 0;
+    };
+
     // ---- helpers ----
 
     static bool empty( size_t write_index, size_t read_index )
@@ -179,6 +191,32 @@ private:
         if ( write_index >= read_index )
             ret += max_size;
         return ret;
+    }
+
+    bool full_for_write( size_t next_write_index )
+    {
+        if ( next_write_index != producer_.cached_read_index_ )
+            return false;
+        producer_.cached_read_index_ = consumer_.read_index_.load( memory_order_acquire );
+        return next_write_index == producer_.cached_read_index_;
+    }
+
+    bool empty_for_read( size_t read_index )
+    {
+        if ( read_index != consumer_.cached_write_index_ )
+            return false;
+        consumer_.cached_write_index_ = producer_.write_index_.load( memory_order_acquire );
+        return read_index == consumer_.cached_write_index_;
+    }
+
+    void update_cached_read_index( size_t read_index )
+    {
+        producer_.cached_read_index_ = read_index;
+    }
+
+    void update_cached_write_index( size_t write_index )
+    {
+        consumer_.cached_write_index_ = write_index;
     }
 
     template < class OutputIterator >
@@ -327,10 +365,11 @@ public:
     {
         if ( !std::is_trivially_destructible< T >::value ) {
             consume_all( []( const T& ) {} );
-        } else {
-            write_index_.store( 0, memory_order_relaxed );
-            read_index_.store( 0, memory_order_release );
         }
+        producer_.write_index_.store( 0, memory_order_relaxed );
+        consumer_.read_index_.store( 0, memory_order_release );
+        update_cached_read_index( 0 );
+        update_cached_write_index( 0 );
     }
 
     // ---- capacity / empty ----
@@ -342,7 +381,8 @@ public:
      * */
     bool empty()
     {
-        return empty( write_index_.load( memory_order_relaxed ), read_index_.load( memory_order_relaxed ) );
+        return empty( producer_.write_index_.load( memory_order_relaxed ),
+                      consumer_.read_index_.load( memory_order_relaxed ) );
     }
 
     /**
@@ -351,7 +391,7 @@ public:
      * */
     bool is_lock_free() const
     {
-        return write_index_.is_lock_free() && read_index_.is_lock_free();
+        return producer_.write_index_.is_lock_free() && consumer_.read_index_.is_lock_free();
     }
 
     // ---- single-element push ----
@@ -366,15 +406,15 @@ public:
      * */
     bool push( const T& t )
     {
-        const size_t write_index = write_index_.load( memory_order_relaxed );
+        const size_t write_index = producer_.write_index_.load( memory_order_relaxed );
         const size_t next        = storage_.next_index( write_index );
 
-        if ( next == read_index_.load( memory_order_acquire ) )
+        if ( full_for_write( next ) )
             return false;
 
         new ( storage_.data() + write_index ) T( t );
 
-        write_index_.store( next, memory_order_release );
+        producer_.write_index_.store( next, memory_order_release );
 
         return true;
     }
@@ -389,15 +429,15 @@ public:
      * */
     bool push( T&& t )
     {
-        const size_t write_index = write_index_.load( memory_order_relaxed );
+        const size_t write_index = producer_.write_index_.load( memory_order_relaxed );
         const size_t next        = storage_.next_index( write_index );
 
-        if ( next == read_index_.load( memory_order_acquire ) )
+        if ( full_for_write( next ) )
             return false;
 
         new ( storage_.data() + write_index ) T( std::forward< T >( t ) );
 
-        write_index_.store( next, memory_order_release );
+        producer_.write_index_.store( next, memory_order_release );
 
         return true;
     }
@@ -426,10 +466,11 @@ public:
     template < typename ConstIterator >
     ConstIterator push( ConstIterator begin, ConstIterator end )
     {
-        const size_t write_index = write_index_.load( memory_order_relaxed );
-        const size_t read_index  = read_index_.load( memory_order_acquire );
-        const size_t max_size    = storage_.buffer_capacity_;
-        const size_t avail       = write_available( write_index, read_index, max_size );
+        const size_t write_index = producer_.write_index_.load( memory_order_relaxed );
+        const size_t read_index  = consumer_.read_index_.load( memory_order_acquire );
+        update_cached_read_index( read_index );
+        const size_t max_size = storage_.buffer_capacity_;
+        const size_t avail    = write_available( write_index, read_index, max_size );
 
         if ( avail == 0 )
             return begin;
@@ -457,7 +498,7 @@ public:
                 new_write_index = 0;
         }
 
-        write_index_.store( new_write_index, memory_order_release );
+        producer_.write_index_.store( new_write_index, memory_order_release );
         return last;
     }
 
@@ -500,9 +541,8 @@ public:
     template < typename Functor >
     bool consume_one( Functor&& functor )
     {
-        const size_t write_index = write_index_.load( memory_order_acquire );
-        const size_t read_index  = read_index_.load( memory_order_relaxed );
-        if ( empty( write_index, read_index ) )
+        const size_t read_index = consumer_.read_index_.load( memory_order_relaxed );
+        if ( empty_for_read( read_index ) )
             return false;
 
         T* buffer            = storage_.data();
@@ -511,7 +551,7 @@ public:
         object_to_consume.~T();
 
         size_t next = storage_.next_index( read_index );
-        read_index_.store( next, memory_order_release );
+        consumer_.read_index_.store( next, memory_order_release );
         return true;
     }
 
@@ -600,9 +640,10 @@ public:
     template < typename Functor >
     size_t consume_all( Functor&& functor )
     {
-        const size_t write_index = write_index_.load( memory_order_acquire );
-        const size_t read_index  = read_index_.load( memory_order_relaxed );
-        const size_t max_size    = storage_.buffer_capacity_;
+        const size_t write_index = producer_.write_index_.load( memory_order_acquire );
+        update_cached_write_index( write_index );
+        const size_t read_index = consumer_.read_index_.load( memory_order_relaxed );
+        const size_t max_size   = storage_.buffer_capacity_;
 
         const size_t avail = read_available( write_index, read_index, max_size );
 
@@ -630,7 +671,7 @@ public:
                 new_read_index = 0;
         }
 
-        read_index_.store( new_read_index, memory_order_release );
+        consumer_.read_index_.store( new_read_index, memory_order_release );
         return output_count;
     }
 
@@ -645,9 +686,10 @@ public:
      * */
     size_t pop( T* output_buffer, size_t output_count )
     {
-        const size_t write_index = write_index_.load( memory_order_acquire );
-        const size_t read_index  = read_index_.load( memory_order_relaxed );
-        const size_t max_size    = storage_.buffer_capacity_;
+        const size_t write_index = producer_.write_index_.load( memory_order_acquire );
+        update_cached_write_index( write_index );
+        const size_t read_index = consumer_.read_index_.load( memory_order_relaxed );
+        const size_t max_size   = storage_.buffer_capacity_;
 
         const size_t avail = read_available( write_index, read_index, max_size );
 
@@ -674,7 +716,7 @@ public:
                 new_read_index = 0;
         }
 
-        read_index_.store( new_read_index, memory_order_release );
+        consumer_.read_index_.store( new_read_index, memory_order_release );
         return output_count;
     }
 
@@ -701,9 +743,10 @@ public:
     template < typename OutputIterator >
     size_t pop_to_output_iterator( OutputIterator it )
     {
-        const size_t write_index = write_index_.load( memory_order_acquire );
-        const size_t read_index  = read_index_.load( memory_order_relaxed );
-        const size_t max_size    = storage_.buffer_capacity_;
+        const size_t write_index = producer_.write_index_.load( memory_order_acquire );
+        update_cached_write_index( write_index );
+        const size_t read_index = consumer_.read_index_.load( memory_order_relaxed );
+        const size_t max_size   = storage_.buffer_capacity_;
 
         const size_t avail = read_available( write_index, read_index, max_size );
         if ( avail == 0 )
@@ -727,7 +770,7 @@ public:
                 new_read_index = 0;
         }
 
-        read_index_.store( new_read_index, memory_order_release );
+        consumer_.read_index_.store( new_read_index, memory_order_release );
         return avail;
     }
 
@@ -764,14 +807,14 @@ public:
      * */
     const T& front() const
     {
-        const size_t read_index = read_index_.load( memory_order_relaxed );
+        const size_t read_index = consumer_.read_index_.load( memory_order_relaxed );
         return *( storage_.data() + read_index );
     }
 
     /// \copydoc front() const
     T& front()
     {
-        const size_t read_index = read_index_.load( memory_order_relaxed );
+        const size_t read_index = consumer_.read_index_.load( memory_order_relaxed );
         return *( storage_.data() + read_index );
     }
 
@@ -785,8 +828,8 @@ public:
      * */
     size_t read_available() const
     {
-        size_t       write_index = write_index_.load( memory_order_acquire );
-        const size_t read_index  = read_index_.load( memory_order_relaxed );
+        size_t       write_index = producer_.write_index_.load( memory_order_acquire );
+        const size_t read_index  = consumer_.read_index_.load( memory_order_relaxed );
         return read_available( write_index, read_index, storage_.buffer_capacity_ );
     }
 
@@ -798,16 +841,16 @@ public:
      * */
     size_t write_available() const
     {
-        size_t       write_index = write_index_.load( memory_order_relaxed );
-        const size_t read_index  = read_index_.load( memory_order_acquire );
+        size_t       write_index = producer_.write_index_.load( memory_order_relaxed );
+        const size_t read_index  = consumer_.read_index_.load( memory_order_acquire );
         return write_available( write_index, read_index, storage_.buffer_capacity_ );
     }
 
 private:
 #ifndef BOOST_DOXYGEN_INVOKED
     alignas( detail::cacheline_bytes ) storage_type storage_;
-    alignas( detail::cacheline_bytes ) detail::atomic< size_t > write_index_ {};
-    alignas( detail::cacheline_bytes ) detail::atomic< size_t > read_index_ {};
+    producer_state producer_;
+    consumer_state consumer_;
 #endif
 };
 
