@@ -54,7 +54,7 @@ using select_allocator_t = typename select_allocator< Alloc, Align >::type;
 //----------------------------------------------------------------------------------------------------------------------
 
 template < typename T, typename Alloc = std::allocator< T > >
-class alignas( cacheline_bytes ) freelist_stack : select_allocator_t< Alloc >
+class alignas( hardware_destructive_interference_size ) freelist_stack : select_allocator_t< Alloc >
 {
     typedef select_allocator_t< Alloc > allocator_type;
 
@@ -293,7 +293,7 @@ private:
         pool_.store( new_pool, memory_order_relaxed );
     }
 
-    atomic< tagged_node_ptr > pool_;
+    alignas( hardware_destructive_interference_size ) atomic< tagged_node_ptr > pool_;
 };
 
 class tagged_index
@@ -657,7 +657,7 @@ private:
         pool_.store( new_pool );
     }
 
-    atomic< tagged_index > pool_;
+    alignas( hardware_destructive_interference_size ) atomic< tagged_index > pool_;
 };
 
 //----------------------------------------------------------------------------------------------------------------------

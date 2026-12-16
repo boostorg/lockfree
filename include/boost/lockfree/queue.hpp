@@ -648,14 +648,14 @@ public:
 
 private:
 #ifndef BOOST_DOXYGEN_INVOKED
-    atomic< tagged_node_handle > head_ {
+    alignas( detail::hardware_destructive_interference_size ) atomic< tagged_node_handle > head_ {
         tagged_node_handle( 0, 0 ),
     };
-    alignas( detail::cacheline_bytes ) atomic< tagged_node_handle > tail_ {
+    alignas( detail::hardware_destructive_interference_size ) atomic< tagged_node_handle > tail_ {
         tagged_node_handle( 0, 0 ),
     };
 
-    pool_t pool;
+    alignas( detail::hardware_destructive_interference_size ) pool_t pool;
 #endif
 };
 

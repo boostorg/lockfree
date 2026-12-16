@@ -852,9 +852,9 @@ public:
 
 private:
 #ifndef BOOST_DOXYGEN_INVOKED
-    detail::atomic< tagged_node_handle > tos;
+    alignas( detail::hardware_destructive_interference_size ) detail::atomic< tagged_node_handle > tos;
 
-    alignas( detail::cacheline_bytes ) pool_t pool;
+    alignas( detail::hardware_destructive_interference_size ) pool_t pool;
 #endif
 };
 
