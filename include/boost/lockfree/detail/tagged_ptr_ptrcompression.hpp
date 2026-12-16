@@ -12,14 +12,12 @@
 #include <cstdint>
 #include <limits>
 
-#include <boost/lockfree/detail/prefix.hpp>
+#include <boost/assert.hpp>
 
 namespace boost { namespace lockfree { namespace detail {
 
-#ifdef BOOST_LOCKFREE_PTR_COMPRESSION
-
 template < class T >
-class tagged_ptr
+class tagged_ptr_compressed
 {
     typedef std::uint64_t compressed_ptr_t;
 
@@ -27,50 +25,43 @@ public:
     typedef std::uint16_t tag_t;
 
 private:
-    union cast_unit
-    {
-        compressed_ptr_t value;
-        tag_t            tag[ 4 ];
-    };
+    static constexpr unsigned         tag_shift = 48;
+    static constexpr compressed_ptr_t ptr_mask  = compressed_ptr_t( 0xffffffffffffULL ); // (1ULL << 48) - 1
 
-    static constexpr int              tag_index = 3;
-    static constexpr compressed_ptr_t ptr_mask  = 0xffffffffffffUL; //(1L<<48L)-1;
-
-    static T* extract_ptr( volatile compressed_ptr_t const& i )
+    static T* extract_ptr( compressed_ptr_t i )
     {
-        return (T*)( i & ptr_mask );
+        return reinterpret_cast< T* >( static_cast< std::uintptr_t >( i & ptr_mask ) );
     }
 
-    static tag_t extract_tag( volatile compressed_ptr_t const& i )
+    static tag_t extract_tag( compressed_ptr_t i )
     {
-        cast_unit cu;
-        cu.value = i;
-        return cu.tag[ tag_index ];
+        return static_cast< tag_t >( i >> tag_shift );
     }
 
     static compressed_ptr_t pack_ptr( T* ptr, tag_t tag )
     {
-        cast_unit ret;
-        ret.value            = compressed_ptr_t( ptr );
-        ret.tag[ tag_index ] = tag;
-        return ret.value;
+        const compressed_ptr_t address = static_cast< compressed_ptr_t >( reinterpret_cast< std::uintptr_t >( ptr ) );
+        BOOST_ASSERT_MSG( ( address & ~ptr_mask ) == 0,
+                          "boost.lockfree: pointer does not fit into 48 bits; "
+                          "disable pointer compression for this process" );
+        return ( address & ptr_mask ) | ( static_cast< compressed_ptr_t >( tag ) << tag_shift );
     }
 
 public:
     /** uninitialized constructor */
-    tagged_ptr( void ) noexcept //: ptr(0), tag(0)
+    tagged_ptr_compressed( void ) noexcept //: ptr(0), tag(0)
     {}
 
     /** copy constructor */
-    tagged_ptr( tagged_ptr const& p ) = default;
+    tagged_ptr_compressed( tagged_ptr_compressed const& p ) = default;
 
-    explicit tagged_ptr( T* p, tag_t t = 0 ) :
+    explicit tagged_ptr_compressed( T* p, tag_t t = 0 ) :
         ptr( pack_ptr( p, t ) )
     {}
 
     /** unsafe set operation */
     /* @{ */
-    tagged_ptr& operator=( tagged_ptr const& p ) = default;
+    tagged_ptr_compressed& operator=( tagged_ptr_compressed const& p ) = default;
 
     void set( T* p, tag_t t )
     {
@@ -80,12 +71,12 @@ public:
 
     /** comparing semantics */
     /* @{ */
-    bool operator==( volatile tagged_ptr const& p ) volatile const
+    bool operator==( volatile tagged_ptr_compressed const& p ) volatile const
     {
         return ( ptr == p.ptr );
     }
 
-    bool operator!=( volatile tagged_ptr const& p ) volatile const
+    bool operator!=( volatile tagged_ptr_compressed const& p ) volatile const
     {
         return !operator==( p );
     }
@@ -146,9 +137,6 @@ public:
 protected:
     compressed_ptr_t ptr;
 };
-#else
-#    error unsupported platform
-#endif
 
 }}} // namespace boost::lockfree::detail
 
