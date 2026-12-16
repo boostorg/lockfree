@@ -512,3 +512,140 @@ BOOST_AUTO_TEST_CASE( spsc_queue_consume_all_test_compile_time )
     BOOST_TEST_REQUIRE( consumed[ 2 ] == 3 );
     BOOST_TEST_REQUIRE( f.empty() );
 }
+
+void spsc_queue_shadow_index_test_impl()
+{
+    spsc_queue< int, capacity< 5 > > f;
+
+    BOOST_TEST_REQUIRE( f.write_available() == 5u );
+    BOOST_TEST_REQUIRE( f.read_available() == 0u );
+
+    for ( int i = 0; i != 5; ++i )
+        BOOST_TEST_REQUIRE( f.push( i ) );
+    BOOST_TEST_REQUIRE( !f.push( 5 ) );
+
+    int out = -1;
+    BOOST_TEST_REQUIRE( f.pop( out ) );
+    BOOST_TEST_REQUIRE( out == 0 );
+
+    // stale producer shadow index must be refreshed after the queue was full
+    BOOST_TEST_REQUIRE( f.push( 5 ) );
+
+    for ( int i = 1; i != 6; ++i ) {
+        BOOST_TEST_REQUIRE( f.pop( out ) );
+        BOOST_TEST_REQUIRE( out == i );
+    }
+
+    // stale consumer shadow index must be refreshed after the queue was empty
+    BOOST_TEST_REQUIRE( !f.pop( out ) );
+    BOOST_TEST_REQUIRE( f.push( 42 ) );
+    BOOST_TEST_REQUIRE( f.pop( out ) );
+    BOOST_TEST_REQUIRE( out == 42 );
+    BOOST_TEST_REQUIRE( !f.pop( out ) );
+
+    // interleave batch operations with single-element operations
+    int input[ 4 ] = { 1, 2, 3, 4 };
+    BOOST_TEST_REQUIRE( f.push( input, input + 4 ) == input + 4 );
+    BOOST_TEST_REQUIRE( f.pop( out ) );
+    BOOST_TEST_REQUIRE( out == 1 );
+
+    int output[ 4 ];
+    BOOST_TEST_REQUIRE( f.pop( output, 1 ) == 1u );
+    BOOST_TEST_REQUIRE( output[ 0 ] == 2 );
+    BOOST_TEST_REQUIRE( f.push( 5 ) );
+    BOOST_TEST_REQUIRE( f.consume_one( [ & ]( int value ) {
+        BOOST_TEST_REQUIRE( value == 3 );
+    } ) );
+
+    BOOST_TEST_REQUIRE( f.pop( output, 8 ) == 2u );
+    BOOST_TEST_REQUIRE( output[ 0 ] == 4 );
+    BOOST_TEST_REQUIRE( output[ 1 ] == 5 );
+    BOOST_TEST_REQUIRE( !f.pop( out ) );
+
+    for ( int round = 0; round != 3; ++round ) {
+        for ( int i = 0; i != 5; ++i )
+            BOOST_TEST_REQUIRE( f.push( round * 10 + i ) );
+        BOOST_TEST_REQUIRE( !f.push( -1 ) );
+
+        for ( int i = 0; i != 5; ++i ) {
+            BOOST_TEST_REQUIRE( f.pop( out ) );
+            BOOST_TEST_REQUIRE( out == round * 10 + i );
+        }
+    }
+}
+
+BOOST_AUTO_TEST_CASE( spsc_queue_shadow_indices )
+{
+    spsc_queue_shadow_index_test_impl();
+}
+
+BOOST_AUTO_TEST_CASE( spsc_queue_shadow_indices_runtime_sized )
+{
+    spsc_queue< int > f( 5 );
+
+    for ( int round = 0; round != 4; ++round ) {
+        for ( int i = 0; i != 5; ++i )
+            BOOST_TEST_REQUIRE( f.push( round * 10 + i ) );
+        BOOST_TEST_REQUIRE( !f.push( -1 ) );
+
+        int out;
+        BOOST_TEST_REQUIRE( f.pop( out ) );
+        BOOST_TEST_REQUIRE( f.push( 100 ) );
+
+        for ( int i = 1; i != 5; ++i ) {
+            BOOST_TEST_REQUIRE( f.pop( out ) );
+            BOOST_TEST_REQUIRE( out == round * 10 + i );
+        }
+        BOOST_TEST_REQUIRE( f.pop( out ) );
+        BOOST_TEST_REQUIRE( out == 100 );
+        BOOST_TEST_REQUIRE( !f.pop( out ) );
+    }
+}
+
+struct spsc_queue_shadow_nontrivial
+{
+    static int alive;
+
+    int value;
+
+    explicit spsc_queue_shadow_nontrivial( int v = 0 ) :
+        value( v )
+    {
+        ++alive;
+    }
+
+    spsc_queue_shadow_nontrivial( const spsc_queue_shadow_nontrivial& other ) :
+        value( other.value )
+    {
+        ++alive;
+    }
+
+    spsc_queue_shadow_nontrivial& operator=( const spsc_queue_shadow_nontrivial& ) = default;
+
+    ~spsc_queue_shadow_nontrivial()
+    {
+        --alive;
+    }
+};
+
+int spsc_queue_shadow_nontrivial::alive = 0;
+
+BOOST_AUTO_TEST_CASE( spsc_queue_shadow_indices_reset )
+{
+    {
+        spsc_queue< spsc_queue_shadow_nontrivial, capacity< 4 > > f;
+
+        BOOST_TEST_REQUIRE( f.push( spsc_queue_shadow_nontrivial( 1 ) ) );
+        BOOST_TEST_REQUIRE( f.push( spsc_queue_shadow_nontrivial( 2 ) ) );
+        BOOST_TEST_REQUIRE( spsc_queue_shadow_nontrivial::alive == 2 );
+
+        f.reset();
+        BOOST_TEST_REQUIRE( spsc_queue_shadow_nontrivial::alive == 0 );
+        BOOST_TEST_REQUIRE( f.push( spsc_queue_shadow_nontrivial( 3 ) ) );
+
+        spsc_queue_shadow_nontrivial out;
+        BOOST_TEST_REQUIRE( f.pop( out ) );
+        BOOST_TEST_REQUIRE( out.value == 3 );
+    }
+    BOOST_TEST_REQUIRE( spsc_queue_shadow_nontrivial::alive == 0 );
+}
