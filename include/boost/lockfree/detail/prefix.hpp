@@ -9,11 +9,6 @@
 
 #include <boost/predef.h>
 
-/* this file defines the following macros:
-   BOOST_LOCKFREE_PTR_COMPRESSION: use tag/pointer compression to utilize parts
-                                   of the virtual address space as tag (at least 16bit)
-*/
-
 namespace boost { namespace lockfree { namespace detail {
 
 #ifdef __cpp_inline_variables
@@ -41,10 +36,6 @@ inline_constexpr constexpr size_t hardware_destructive_interference_size = cache
 #endif
 
 }}} // namespace boost::lockfree::detail
-
-#if BOOST_ARCH_X86_64 || ( ( BOOST_ARCH_ARM >= BOOST_VERSION_NUMBER( 8, 0, 0 ) ) && !BOOST_PLAT_ANDROID )
-#    define BOOST_LOCKFREE_PTR_COMPRESSION 1
-#endif
 
 #undef inline_constexpr
 

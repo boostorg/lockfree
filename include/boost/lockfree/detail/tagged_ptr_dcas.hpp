@@ -19,25 +19,25 @@ namespace boost { namespace lockfree { namespace detail {
 
 
 template < class T >
-class alignas( 2 * sizeof( void* ) ) tagged_ptr
+class alignas( 2 * sizeof( void* ) ) tagged_ptr_dcas
 {
 public:
     typedef std::size_t tag_t;
 
     /** uninitialized constructor */
-    tagged_ptr( void ) noexcept //: ptr(0), tag(0)
+    tagged_ptr_dcas( void ) noexcept //: ptr(0), tag(0)
     {}
 
-    tagged_ptr( tagged_ptr const& p ) = default;
+    tagged_ptr_dcas( tagged_ptr_dcas const& p ) = default;
 
-    explicit tagged_ptr( T* p, tag_t t = 0 ) :
+    explicit tagged_ptr_dcas( T* p, tag_t t = 0 ) :
         ptr( p ),
         tag( t )
     {}
 
     /** unsafe set operation */
     /* @{ */
-    tagged_ptr& operator=( tagged_ptr const& p ) = default;
+    tagged_ptr_dcas& operator=( tagged_ptr_dcas const& p ) = default;
 
     void set( T* p, tag_t t )
     {
@@ -48,12 +48,12 @@ public:
 
     /** comparing semantics */
     /* @{ */
-    bool operator==( volatile tagged_ptr const& p ) const
+    bool operator==( volatile tagged_ptr_dcas const& p ) const
     {
         return ( ptr == p.ptr ) && ( tag == p.tag );
     }
 
-    bool operator!=( volatile tagged_ptr const& p ) const
+    bool operator!=( volatile tagged_ptr_dcas const& p ) const
     {
         return !operator==( p );
     }

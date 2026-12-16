@@ -266,9 +266,12 @@ _lockfree_ uses a =tagged_ptr= helper class which associates a pointer with an i
 =compare_exchange=, which is not available on all platforms. IA32 did not provide the =cmpxchg8b= opcode before the pentium
 processor and it is also lacking on many RISC architectures like PPC. Early X86-64 processors also did not provide a =cmpxchg16b=
 instruction.
-On 64bit platforms one can work around this issue, because often not the full 64bit address space is used. On X86_64 for example,
-only 48bit are used for the address, so we can use the remaining 16bit for the ABA prevention tag. For details please consult the
-implementation of the =boost::lockfree::detail::tagged_ptr= class.
+On 64bit platforms one can work around this issue, because often not the full 64bit address space is used. On X86_64 and AArch64
+the default user address space uses at most 48bit, so the remaining 16bit can be used for the ABA prevention tag. This compression
+is not safe if the process maps memory above 48bit (for example with 5-level paging or 52bit virtual addresses), or if a platform
+uses the upper pointer bits for pointer tagging such as MTE. For details please consult the implementation of the
+=boost::lockfree::detail::tagged_ptr= class. Pointer compression can be disabled explicitly by defining
+`BOOST_LOCKFREE_USE_PTR_COMPRESSION=0`.
 
 For lock-free operations on 32bit platforms without double-width =compare_exchange=, we support a third approach: by using a
 fixed-sized array to store the internal nodes we can avoid the use of 32bit pointers, but instead 16bit indices into the array
