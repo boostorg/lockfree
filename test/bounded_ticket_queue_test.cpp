@@ -14,6 +14,8 @@
 #endif
 
 #include <atomic>
+#include <chrono>
+#include <future>
 #include <memory>
 #include <thread>
 
@@ -25,7 +27,6 @@ BOOST_AUTO_TEST_CASE( mpmc_simple_test )
 {
     bounded_ticket_queue< int > f( 64 );
 
-    BOOST_TEST_WARN( f.is_lock_free() );
 
     BOOST_TEST_REQUIRE( f.empty() );
     f.push( 1 );
@@ -45,7 +46,6 @@ BOOST_AUTO_TEST_CASE( mpmc_simple_test_capacity )
 {
     bounded_ticket_queue< int, capacity< 64 > > f;
 
-    BOOST_TEST_WARN( f.is_lock_free() );
 
     BOOST_TEST_REQUIRE( f.empty() );
     f.push( 1 );
@@ -364,7 +364,6 @@ BOOST_AUTO_TEST_CASE( mpsc_simple_test )
 {
     bounded_ticket_queue< int, single_consumer< true > > f( 64 );
 
-    BOOST_TEST_WARN( f.is_lock_free() );
 
     BOOST_TEST_REQUIRE( f.empty() );
     f.push( 1 );
@@ -384,7 +383,6 @@ BOOST_AUTO_TEST_CASE( mpsc_simple_test_capacity )
 {
     bounded_ticket_queue< int, capacity< 64 >, single_consumer< true > > f;
 
-    BOOST_TEST_WARN( f.is_lock_free() );
 
     BOOST_TEST_REQUIRE( f.empty() );
     f.push( 1 );
@@ -626,7 +624,6 @@ BOOST_AUTO_TEST_CASE( spmc_simple_test )
 {
     bounded_ticket_queue< int, single_producer< true > > f( 64 );
 
-    BOOST_TEST_WARN( f.is_lock_free() );
 
     BOOST_TEST_REQUIRE( f.empty() );
     f.push( 1 );
@@ -741,7 +738,6 @@ BOOST_AUTO_TEST_CASE( spsc_simple_test )
 {
     bounded_ticket_queue< int, single_producer< true >, single_consumer< true > > f( 64 );
 
-    BOOST_TEST_WARN( f.is_lock_free() );
 
     BOOST_TEST_REQUIRE( f.empty() );
     f.push( 1 );
@@ -761,7 +757,6 @@ BOOST_AUTO_TEST_CASE( spsc_simple_test_capacity )
 {
     bounded_ticket_queue< int, capacity< 64 >, single_producer< true >, single_consumer< true > > f;
 
-    BOOST_TEST_WARN( f.is_lock_free() );
 
     BOOST_TEST_REQUIRE( f.empty() );
     f.push( 1 );
@@ -933,7 +928,9 @@ std::atomic< bool > gated_value::release { false };
 
 } // namespace
 
-BOOST_AUTO_TEST_CASE( mpmc_pop_may_fail_spuriously_despite_completed_push )
+// ---- allow_spurious_failure: bounded-attempt (spurious) semantics ----
+
+BOOST_AUTO_TEST_CASE( mpmc_allow_spurious_failure_pop_may_fail_spuriously_despite_completed_push )
 {
     bounded_ticket_queue< gated_value > q( 4 );
 
@@ -949,15 +946,28 @@ BOOST_AUTO_TEST_CASE( mpmc_pop_may_fail_spuriously_despite_completed_push )
 
     const bool second_pushed = q.push( second );
 
-    gated_value out;
-    const bool  popped_despite_completed_push = q.pop( out );
+    gated_value  out;
+    const bool   popped_token       = q.pop( allow_spurious_failure, out );
+    const bool   consumed_token     = q.consume_one( allow_spurious_failure, []( gated_value&& ) {} );
+    const size_t consumed_all_token = q.consume_all( allow_spurious_failure, []( gated_value&& ) {} );
+
+#if !defined( BOOST_NO_CXX17_HDR_OPTIONAL )
+    const auto optional_token_first        = q.pop( allow_spurious_failure, uses_optional );
+    const auto optional_token_second       = q.pop( uses_optional, allow_spurious_failure );
+    const bool optional_token_first_empty  = !optional_token_first;
+    const bool optional_token_second_empty = !optional_token_second;
+    BOOST_TEST_REQUIRE( optional_token_first_empty );
+    BOOST_TEST_REQUIRE( optional_token_second_empty );
+#endif
 
     gated_value::open();
     producer.join();
 
     BOOST_TEST_REQUIRE( first_pushed );
     BOOST_TEST_REQUIRE( second_pushed );
-    BOOST_TEST_REQUIRE( !popped_despite_completed_push );
+    BOOST_TEST_REQUIRE( !popped_token );
+    BOOST_TEST_REQUIRE( !consumed_token );
+    BOOST_TEST_REQUIRE( consumed_all_token == 0u );
 
     BOOST_TEST_REQUIRE( q.pop( out ) );
     BOOST_TEST_REQUIRE( out.id == 0 );
@@ -967,7 +977,7 @@ BOOST_AUTO_TEST_CASE( mpmc_pop_may_fail_spuriously_despite_completed_push )
     BOOST_TEST_REQUIRE( q.empty() );
 }
 
-BOOST_AUTO_TEST_CASE( spmc_push_may_fail_spuriously_despite_completed_pop )
+BOOST_AUTO_TEST_CASE( spmc_allow_spurious_failure_push_may_fail_spuriously_despite_completed_pop )
 {
     bounded_ticket_queue< int, single_producer< true > > q( 2 );
 
@@ -993,7 +1003,7 @@ BOOST_AUTO_TEST_CASE( spmc_push_may_fail_spuriously_despite_completed_pop )
     bool       second_popped                = q.consume_one( [ & ]( int&& v ) {
         second_consumed = v;
     } );
-    const bool pushed_despite_completed_pop = q.push( 3 );
+    const bool pushed_despite_completed_pop = q.push( allow_spurious_failure, 3 );
 
     release.store( true );
     consumer.join();
@@ -1007,6 +1017,190 @@ BOOST_AUTO_TEST_CASE( spmc_push_may_fail_spuriously_despite_completed_pop )
     BOOST_TEST_REQUIRE( pushed_after_release );
 
     int out = 0;
+    BOOST_TEST_REQUIRE( q.pop( out ) );
+    BOOST_TEST_REQUIRE( out == 3 );
+    BOOST_TEST_REQUIRE( !q.pop( out ) );
+    BOOST_TEST_REQUIRE( q.empty() );
+}
+
+#if !defined( BOOST_NO_CXX17_HDR_OPTIONAL )
+BOOST_AUTO_TEST_CASE( mpmc_allow_spurious_failure_optional_both_orders )
+{
+    bounded_ticket_queue< int > q( 4 );
+
+    BOOST_TEST_REQUIRE( q.push( 1 ) );
+    BOOST_TEST_REQUIRE( q.push( 2 ) );
+
+    auto a    = q.pop( allow_spurious_failure, uses_optional );
+    bool a_ok = a && *a == 1;
+    BOOST_TEST_REQUIRE( a_ok );
+    auto b    = q.pop( uses_optional, allow_spurious_failure );
+    bool b_ok = b && *b == 2;
+    BOOST_TEST_REQUIRE( b_ok );
+    auto c       = q.pop< long >( allow_spurious_failure, uses_optional );
+    bool c_empty = !c;
+    BOOST_TEST_REQUIRE( c_empty );
+    auto d       = q.pop< long >( uses_optional, allow_spurious_failure );
+    bool d_empty = !d;
+    BOOST_TEST_REQUIRE( d_empty );
+
+    BOOST_TEST_REQUIRE( q.push( 3 ) );
+    auto e    = q.pop< long >( uses_optional, allow_spurious_failure );
+    bool e_ok = e && *e == 3;
+    BOOST_TEST_REQUIRE( e_ok );
+
+    // untagged optional pop is strict: nullopt only when empty
+    auto f       = q.pop( uses_optional );
+    bool f_empty = !f;
+    BOOST_TEST_REQUIRE( f_empty );
+
+    BOOST_TEST_REQUIRE( q.push( 4 ) );
+    BOOST_TEST_REQUIRE( q.push( 5 ) );
+    BOOST_TEST_REQUIRE( q.consume_all( allow_spurious_failure, []( int&& ) {} ) == 2u );
+    BOOST_TEST_REQUIRE( q.empty() );
+}
+#endif
+
+// ---- untagged operations: strict (linearizable) failure semantics ----
+
+BOOST_AUTO_TEST_CASE( mpmc_untagged_pop_waits_for_unpublished_head )
+{
+    bounded_ticket_queue< gated_value > q( 4 );
+
+    gated_value first { 0 };
+    gated_value second { 1 };
+
+    gated_value::arm();
+    bool        first_pushed = false;
+    std::thread producer( [ & ] {
+        first_pushed = q.push( first );
+    } );
+    gated_value::wait_until_entered();
+
+    const bool second_pushed = q.push( second );
+
+    struct pop_result
+    {
+        bool popped = false;
+        int  id     = -1;
+    };
+
+    std::atomic< bool > pop_started { false };
+    auto                consumer = std::async( std::launch::async, [ & ] {
+        gated_value out;
+        pop_started.store( true );
+        pop_result result;
+        result.popped = q.pop( out );
+        if ( result.popped )
+            result.id = out.id;
+        return result;
+    } );
+    while ( !pop_started.load() )
+        std::this_thread::yield();
+
+    const bool returned_before_release = consumer.wait_for( std::chrono::milliseconds( 100 ) )
+                                         != std::future_status::timeout;
+
+    gated_value::open();
+    producer.join();
+    const pop_result result = consumer.get();
+
+    BOOST_TEST_REQUIRE( first_pushed );
+    BOOST_TEST_REQUIRE( second_pushed );
+    BOOST_TEST_REQUIRE( !returned_before_release );
+    BOOST_TEST_REQUIRE( result.popped );
+    BOOST_TEST_REQUIRE( result.id == 0 );
+
+    gated_value out;
+    BOOST_TEST_REQUIRE( q.pop( out ) );
+    BOOST_TEST_REQUIRE( out.id == 1 );
+    BOOST_TEST_REQUIRE( !q.pop( out ) );
+    BOOST_TEST_REQUIRE( q.empty() );
+}
+
+BOOST_AUTO_TEST_CASE( spmc_untagged_push_waits_for_unreleased_slot )
+{
+    bounded_ticket_queue< int, single_producer< true > > q( 2 );
+
+    BOOST_TEST_REQUIRE( q.push( 1 ) );
+    BOOST_TEST_REQUIRE( q.push( 2 ) );
+
+    std::atomic< bool > entered { false };
+    std::atomic< bool > release { false };
+    int                 first_consumed = 0;
+    std::thread         consumer( [ & ] {
+        q.consume_one( [ & ]( int&& v ) {
+            first_consumed = v;
+            entered.store( true );
+            while ( !release.load() )
+                std::this_thread::yield();
+        } );
+    } );
+    while ( !entered.load() )
+        std::this_thread::yield();
+
+    int  second_consumed = 0;
+    bool second_popped   = q.consume_one( [ & ]( int&& v ) {
+        second_consumed = v;
+    } );
+
+    std::atomic< bool > push_started { false };
+    auto                producer = std::async( std::launch::async, [ & ] {
+        push_started.store( true );
+        return q.push( 3 );
+    } );
+    while ( !push_started.load() )
+        std::this_thread::yield();
+
+    const bool returned_before_release = producer.wait_for( std::chrono::milliseconds( 100 ) )
+                                         != std::future_status::timeout;
+
+    release.store( true );
+    consumer.join();
+    const bool third_pushed = producer.get();
+
+    BOOST_TEST_REQUIRE( first_consumed == 1 );
+    BOOST_TEST_REQUIRE( second_popped );
+    BOOST_TEST_REQUIRE( second_consumed == 2 );
+    BOOST_TEST_REQUIRE( !returned_before_release );
+    BOOST_TEST_REQUIRE( third_pushed );
+
+    int out = 0;
+    BOOST_TEST_REQUIRE( q.pop( out ) );
+    BOOST_TEST_REQUIRE( out == 3 );
+    BOOST_TEST_REQUIRE( !q.pop( out ) );
+    BOOST_TEST_REQUIRE( q.empty() );
+}
+
+BOOST_AUTO_TEST_CASE( mpsc_untagged_empty_pop_still_fails )
+{
+    bounded_ticket_queue< int, single_consumer< true > > q( 4 );
+
+    int out = 0;
+    BOOST_TEST_REQUIRE( !q.pop( out ) );
+
+    BOOST_TEST_REQUIRE( q.push( 1 ) );
+    BOOST_TEST_REQUIRE( q.pop( out ) );
+    BOOST_TEST_REQUIRE( out == 1 );
+    BOOST_TEST_REQUIRE( !q.pop( out ) );
+    BOOST_TEST_REQUIRE( q.empty() );
+}
+
+BOOST_AUTO_TEST_CASE( spmc_untagged_full_push_still_fails )
+{
+    bounded_ticket_queue< int, single_producer< true > > q( 2 );
+
+    BOOST_TEST_REQUIRE( q.push( 1 ) );
+    BOOST_TEST_REQUIRE( q.push( 2 ) );
+    BOOST_TEST_REQUIRE( !q.push( 3 ) );
+    BOOST_TEST_REQUIRE( !q.push( allow_spurious_failure, 3 ) );
+
+    int out = 0;
+    BOOST_TEST_REQUIRE( q.pop( out ) );
+    BOOST_TEST_REQUIRE( out == 1 );
+    BOOST_TEST_REQUIRE( q.push( 3 ) );
+    BOOST_TEST_REQUIRE( q.pop( out ) );
+    BOOST_TEST_REQUIRE( out == 2 );
     BOOST_TEST_REQUIRE( q.pop( out ) );
     BOOST_TEST_REQUIRE( out == 3 );
     BOOST_TEST_REQUIRE( !q.pop( out ) );

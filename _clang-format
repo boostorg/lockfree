@@ -145,3 +145,5 @@ Standard: c++20
 TabWidth: 8
 UseTab: Never
 WhitespaceSensitiveMacros: ['BOOST_PP_STRINGIZE']
+IfMacros:
+  - BOOST_IF_CONSTEXPR

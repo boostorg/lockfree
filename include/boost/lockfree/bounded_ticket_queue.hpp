@@ -31,6 +31,7 @@
 #include <boost/lockfree/detail/uses_optional.hpp>
 #include <boost/lockfree/lockfree_forward.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -53,18 +54,18 @@ typedef parameter::parameters< boost::parameter::optional< tag::allocator >,
                                boost::parameter::optional< tag::single_consumer > >
     bounded_ticket_queue_signature;
 
-struct multi_producer_tag
-{};
-struct single_producer_tag
-{};
-struct multi_consumer_tag
-{};
-struct single_consumer_tag
-{};
-
 } /* namespace detail */
 #endif
 
+struct allow_spurious_failure_t
+{};
+
+#ifdef BOOST_NO_CXX17_INLINE_VARIABLES
+static
+#else
+inline
+#endif
+    constexpr allow_spurious_failure_t allow_spurious_failure;
 
 /** Bounded ticket queue based on Dmitry Vyukov's bounded MPMC
  *  queue (the "Dyukov turnstile")
@@ -75,31 +76,52 @@ struct single_consumer_tag
  *  number).  Producers and consumers coordinate solely by
  *  advancing this ticket.
  *
- *  The data structure is linearizable in single-producer/
- *  single-consumer configuration (`single_producer<true>` and
- *  `single_consumer<true>`).
+ *  Operations are linearizable unless `allow_spurious_failure`
+ *  is passed: push returns false only when the queue is full, and
+ *  pop/consume_one only when it is empty.  An operation without
+ *  `allow_spurious_failure` may however block waiting for an
+ *  in-progress opposite-side operation to finish.
  *
- *  \par Caveats
- *  - **Multiple producers.** Pop may return false even
- *    though the queue is not empty, including when a push
- *    has already completed and no element has been removed
- *    since.  A producer suspended during push can also
- *    prevent other threads from making progress.  Callers
- *    that cannot tolerate a spurious failure must retry
- *    pop; hard real-time systems should prefer a
- *    single-producer configuration.
- *  - **Multiple consumers.** Push may return false even
- *    though the queue is not full, including when a pop has
- *    already completed and no element has been added since.
- *    A consumer suspended during pop can also prevent other
- *    threads from making progress.  Callers that cannot
- *    tolerate a spurious failure must retry push; hard
- *    real-time systems should prefer a single-consumer
- *    configuration.
+ *  \section bounded_ticket_queue_caveats Caveats
+ *  Passing `allow_spurious_failure` as first argument to a single
+ *  operation opts that operation out of waiting (bounded-attempt
+ *  behavior: it returns without waiting for a specific in-progress
+ *  operation): it may then return false even though the queue is
+ *  not full/empty, as described below.  The token forms are only
+ *  viable where spurious failure is possible - push with multiple
+ *  consumers, pop/consume_one with multiple producers.  In all
+ *  other configurations operations without `allow_spurious_failure`
+ *  are already linearizable and the token forms are unavailable.
+ *
+ *  - **Multiple producers.** Without `allow_spurious_failure`,
+ *    pop waits for an in-progress push to finish constructing its
+ *    element instead of failing spuriously, so a producer suspended
+ *    during element construction can block pop indefinitely.  With
+ *    `allow_spurious_failure`, pop may return false even though the
+ *    queue is not empty, including when a push has already completed
+ *    and no element has been removed since; callers that cannot
+ *    tolerate a spurious failure must use the form without
+ *    `allow_spurious_failure` or retry pop after a token failure.
+ *  - **Multiple consumers.** Without `allow_spurious_failure`,
+ *    push waits for an in-progress pop to finish instead of failing
+ *    spuriously, so a consumer suspended during pop can block push
+ *    indefinitely.  With `allow_spurious_failure`, push may return
+ *    false even though the queue is not full, including when a pop
+ *    has already completed and no element has been added since;
+ *    callers that cannot tolerate a spurious failure must use the
+ *    form without `allow_spurious_failure` or retry push after a
+ *    token failure.
+ *  - **Blocking.** Operations without `allow_spurious_failure`
+ *    may wait for user code in a concurrent operation (element
+ *    construction or the `consume_one` functor) to complete.  Such
+ *    code must not wait for progress of the opposite-side operation
+ *    on the same queue: the queue can deadlock.  With multiple
+ *    producers or consumers, operations without
+ *    `allow_spurious_failure` are therefore not wait-free.
  *  - **Ordering and fairness.** When pushes overlap, their
- *    elements may be delivered in a different order than
- *    the pushes complete.  There is no fairness guarantee:
- *    a thread may be overtaken by others repeatedly.
+ *    elements may be delivered in a different order than the
+ *    pushes complete.  There is no fairness guarantee: a thread
+ *    may be overtaken by others repeatedly.
  *
  *  \par Policies
  *  - \ref boost::lockfree::capacity (optional):\n
@@ -109,13 +131,21 @@ struct single_consumer_tag
  *    Allocator used for the cell storage. Only valid when the
  *    capacity is specified at run time.
  *  - \ref boost::lockfree::single_producer (default \c false):\n
- *    If true, only one thread calls push.  Push becomes
- *    wait-free (bounded attempt; see Caveats for the
- *    multi-consumer case).
+ *    If true, only one thread may call push.  Without
+ *    `allow_spurious_failure`, push returns false only if the
+ *    queue is full, but may block with multiple consumers waiting
+ *    for an in-progress pop to finish; push with
+ *    `allow_spurious_failure` never waits for a specific pop and
+ *    may return false spuriously.  Prefer this configuration when
+ *    pop must never block on an in-progress push.
  *  - \ref boost::lockfree::single_consumer (default \c false):\n
- *    If true, only one thread calls pop.  Pop becomes
- *    wait-free (bounded attempt; see Caveats for the
- *    multi-producer case).
+ *    If true, only one thread may call pop.  Without
+ *    `allow_spurious_failure`, pop returns false only if the
+ *    queue is empty, but may block with multiple producers waiting
+ *    for an in-progress push to finish; pop with
+ *    `allow_spurious_failure` never waits for a specific push and
+ *    may return false spuriously.  Prefer this configuration when
+ *    push must never block on an in-progress pop.
  *
  *  \par Requirements
  *  - T must be copy- or move-constructible, depending on which
@@ -136,8 +166,15 @@ private:
     static constexpr bool is_single_producer = detail::extract_single_producer< bound_args >::value;
     static constexpr bool is_single_consumer = detail::extract_single_consumer< bound_args >::value;
 
-    typedef std::conditional_t< is_single_producer, detail::single_producer_tag, detail::multi_producer_tag > producer_tag;
-    typedef std::conditional_t< is_single_consumer, detail::single_consumer_tag, detail::multi_consumer_tag > consumer_tag;
+    // Spurious failure is only possible for push with multiple consumers
+    // (a consumer may have completed a pop of a later element while an
+    // earlier consumer has not released its cell yet) and for pop /
+    // consume_one with multiple producers (a producer may have
+    // completed a push of a later element while an earlier producer has
+    // not published its cell yet).  The allow_spurious_failure overloads
+    // are viable exactly in the configurations listed here.
+    static constexpr bool push_can_fail_spuriously = !is_single_consumer;
+    static constexpr bool pop_can_fail_spuriously  = !is_single_producer;
 
     struct cell
     {
@@ -198,6 +235,13 @@ private:
             size_t index = is_pow2_ ? ( pos & buffer_mask_ ) : ( pos % buffer_capacity_ );
             return buffer_[ index ];
         }
+
+        bool is_lock_free() const
+        {
+            return std::all_of( buffer_.begin(), buffer_.end(), []( const cell& c ) {
+                return c.sequence.is_lock_free();
+            } );
+        }
     };
 
     struct alignas( detail::cacheline_bytes ) runtime_storage : private cell_allocator
@@ -231,6 +275,13 @@ private:
             size_t index = buffer_mask_ ? ( pos & buffer_mask_ ) : ( pos % buffer_capacity_ );
             return buffer_[ index ];
         }
+
+        bool is_lock_free() const
+        {
+            return std::all_of( buffer_, buffer_ + buffer_capacity_, []( cell const& c ) {
+                return c.sequence.is_lock_free();
+            } );
+        }
     };
 
     typedef std::conditional_t< has_capacity, compile_time_storage, runtime_storage > storage_type;
@@ -248,17 +299,13 @@ public:
     typedef typename implementation_defined::allocator allocator;
     typedef typename implementation_defined::size_type size_type;
 
-    /** \returns true if the implementation is lock-free.
-     *
-     *  With single-producer and single-consumer the queue is
-     *  wait-free (no CAS used).  For multi-consumer or
-     *  multi-producer configurations only the atomic positions
-     *  used with CAS are checked.
-     */
+#ifndef BOOST_DOXYGEN_INVOKED
+    [[deprecated( "is_lock_free() is not well-defined" )]]
     bool is_lock_free() const
     {
-        return is_lock_free_impl( producer_tag(), consumer_tag() );
+        return enqueue_pos_.is_lock_free() && dequeue_pos_.is_lock_free() && storage_.is_lock_free();
     }
+#endif
 
     // ---- constructors ----
 
@@ -270,7 +317,7 @@ public:
      *  \pre Must specify a \c capacity<> argument >= 2.
      */
     bounded_ticket_queue()
-#if !defined( BOOST_NO_CXX20_HDR_CONCEPTS )
+#if !defined( BOOST_NO_CXX20_HDR_CONCEPTS ) || defined( BOOST_DOXYGEN_INVOKED )
         requires( has_capacity )
 #endif
     {}
@@ -283,7 +330,7 @@ public:
      *
      *  \pre Must \b not specify a \c capacity<> argument.
      */
-#if !defined( BOOST_NO_CXX20_HDR_CONCEPTS )
+#if !defined( BOOST_NO_CXX20_HDR_CONCEPTS ) || defined( BOOST_DOXYGEN_INVOKED )
     explicit bounded_ticket_queue( size_type n )
         requires( !has_capacity )
 #else
@@ -302,7 +349,7 @@ public:
      *
      *  \pre Must \b not specify a \c capacity<> argument.
      */
-#if !defined( BOOST_NO_CXX20_HDR_CONCEPTS )
+#if !defined( BOOST_NO_CXX20_HDR_CONCEPTS ) || defined( BOOST_DOXYGEN_INVOKED )
     bounded_ticket_queue( size_type n, allocator const& alloc )
         requires( !has_capacity )
 #else
@@ -322,7 +369,7 @@ public:
      */
     ~bounded_ticket_queue()
     {
-        consume_all( []( T&& ) {} );
+        consume_all_impl< false >( []( T&& ) {} );
     }
 
     // ---- capacity / empty ----
@@ -353,20 +400,46 @@ public:
     /** Pushes a value to the queue.
      *
      *  \returns true if the value was pushed, false if the queue
-     *  is full.  With multiple consumers, false may also be
-     *  returned spuriously; see Caveats.
+     *  is full.  With multiple consumers, push may block waiting
+     *  for an in-progress pop to finish; see \ref bounded_ticket_queue_caveats "Caveats".
      *
      *  \note Thread-safe. Multiple producers may call push
      *  concurrently. Never allocates memory.
      */
     bool push( const T& t )
     {
-        return do_push( t );
+        return do_push_impl< true >( t );
     }
 
     bool push( T&& t )
     {
-        return do_push( std::move( t ) );
+        return do_push_impl< true >( std::move( t ) );
+    }
+
+    /** Pushes a value to the queue, allowing spurious failure.
+     *
+     *  Bounded-attempt variant of push(): does not wait for an
+     *  in-progress pop to finish.  Only viable with
+     *  multiple consumers, where false may be returned spuriously;
+     *  see \ref bounded_ticket_queue_caveats "Caveats".
+     *
+     *  \returns true if the value was pushed, false if the queue
+     *  was full or the operation failed spuriously.
+     *
+     *  \note Thread-safe. Multiple producers may call push
+     *  concurrently. Never allocates memory.
+     */
+#if !defined( BOOST_NO_CXX20_HDR_CONCEPTS ) || defined( BOOST_DOXYGEN_INVOKED )
+    template < typename U >
+        requires( push_can_fail_spuriously && std::is_constructible< T, U&& >::value )
+#else
+    template < typename U,
+               typename Enabler
+               = typename std::enable_if< push_can_fail_spuriously && std::is_constructible< T, U&& >::value >::type >
+#endif
+    bool push( allow_spurious_failure_t, U&& t )
+    {
+        return do_push_impl< false >( std::forward< U >( t ) );
     }
 
     // ---- pop ----
@@ -374,8 +447,8 @@ public:
     /** Pops an element from the queue.
      *
      *  \returns true if an element was popped, false if the queue
-     *  was empty.  With multiple producers, false may also be
-     *  returned spuriously; see Caveats.
+     *  was empty.  With multiple producers, pop may block waiting
+     *  for an in-progress push to finish constructing its element; see \ref bounded_ticket_queue_caveats "Caveats".
      */
     bool pop( T& ret )
     {
@@ -388,11 +461,11 @@ public:
      *            constructible from \c T&& and assignable from
      *            \c U.
      *  \returns true if an element was popped, false if the queue
-     *           was empty.  In a multi-producer configuration,
-     *           false may also be returned on spurious failure;
-     *           see Caveats.
+     *           was empty.  With multiple producers, pop may block
+     *           waiting for an in-progress push to finish constructing its element;
+     *           see \ref bounded_ticket_queue_caveats "Caveats".
      */
-#if !defined( BOOST_NO_CXX20_HDR_CONCEPTS )
+#if !defined( BOOST_NO_CXX20_HDR_CONCEPTS ) || defined( BOOST_DOXYGEN_INVOKED )
     template < typename U >
         requires( std::is_constructible< U, T&& >::value )
 #else
@@ -405,13 +478,41 @@ public:
         } );
     }
 
+    /** Pops an element from the queue, allowing spurious failure.
+     *
+     *  Bounded-attempt variant of pop(): does not wait for an
+     *  in-progress push to finish constructing its element.  Only viable with
+     *  multiple producers, where false may be returned spuriously;
+     *  see \ref bounded_ticket_queue_caveats "Caveats".
+     *
+     *  \tparam U type to receive the popped value; \c U must be
+     *            constructible from \c T&& and assignable from
+     *            \c U.
+     *  \returns true if an element was popped, false if the queue
+     *           was empty or the operation failed spuriously.
+     */
+#if !defined( BOOST_NO_CXX20_HDR_CONCEPTS ) || defined( BOOST_DOXYGEN_INVOKED )
+    template < typename U >
+        requires( pop_can_fail_spuriously && std::is_constructible< U, T&& >::value )
+#else
+    template < typename U,
+               typename Enabler
+               = typename std::enable_if< pop_can_fail_spuriously && std::is_constructible< U, T&& >::value >::type >
+#endif
+    bool pop( allow_spurious_failure_t, U& ret )
+    {
+        return consume_one( allow_spurious_failure, [ & ]( T&& arg ) {
+            ret = U( std::forward< T >( arg ) );
+        } );
+    }
+
 #if !defined( BOOST_NO_CXX17_HDR_OPTIONAL ) || defined( BOOST_DOXYGEN_INVOKED )
     /** Pops an element, returning a std::optional<T>.
      *
      *  \returns std::optional containing the value on success,
-     *          std::nullopt if no element was popped.  In a
-     *          multi-producer configuration, this may occur on
-     *          spurious failure; see Caveats.
+     *          std::nullopt if no element was popped.  With
+     *          multiple producers, pop may block waiting for an
+     *          in-progress push to finish constructing its element; see \ref bounded_ticket_queue_caveats "Caveats".
      */
     std::optional< T > pop( uses_optional_t )
     {
@@ -428,8 +529,9 @@ public:
      *            convertible to U.
      *  \returns std::optional&lt;U&gt; containing the value on
      *           success, std::nullopt if no element was popped.
-     *           In a multi-producer configuration, this may
-     *           occur on spurious failure; see Caveats.
+     *           With multiple producers, pop may block waiting
+     *           for an in-progress push to finish constructing its
+     *           element; see \ref bounded_ticket_queue_caveats "Caveats".
      */
     template < typename U >
     std::optional< U > pop( uses_optional_t )
@@ -439,6 +541,49 @@ public:
             return to_dequeue;
         else
             return std::nullopt;
+    }
+
+    /** Pops an element, allowing spurious failure, returning std::optional.
+     *
+     *  Bounded-attempt variant of pop(uses_optional_t): does not
+     *  wait for an in-progress push to finish constructing its element.  Only viable
+     *  with multiple producers.  The `allow_spurious_failure` token
+     *  may be passed in either argument order.
+     *
+     *  \returns std::optional containing the value on success,
+     *          std::nullopt if no element was popped or the
+     *          operation failed spuriously; see \ref bounded_ticket_queue_caveats "Caveats".
+     */
+#    if !defined( BOOST_NO_CXX20_HDR_CONCEPTS ) || defined( BOOST_DOXYGEN_INVOKED )
+    template < typename U = T >
+        requires( pop_can_fail_spuriously )
+#    else
+    template < typename U       = T,
+               typename Enabler = typename std::enable_if< pop_can_fail_spuriously && ( sizeof( U ) > 0 ) >::type >
+#    endif
+    std::optional< U > pop( allow_spurious_failure_t, uses_optional_t )
+    {
+        U to_dequeue;
+        if ( pop< U >( allow_spurious_failure, to_dequeue ) )
+            return to_dequeue;
+        else
+            return std::nullopt;
+    }
+
+    /** Pops an element, allowing spurious failure, returning std::optional.
+     *
+     *  \copydoc pop(allow_spurious_failure_t, uses_optional_t)
+     */
+#    if !defined( BOOST_NO_CXX20_HDR_CONCEPTS ) || defined( BOOST_DOXYGEN_INVOKED )
+    template < typename U = T >
+        requires( pop_can_fail_spuriously )
+#    else
+    template < typename U       = T,
+               typename Enabler = typename std::enable_if< pop_can_fail_spuriously && ( sizeof( U ) > 0 ) >::type >
+#    endif
+    std::optional< U > pop( uses_optional_t, allow_spurious_failure_t )
+    {
+        return pop< U >( allow_spurious_failure, uses_optional );
     }
 #endif
 
@@ -451,39 +596,89 @@ public:
      *  once the functor returns.
      *
      *  \returns true if an element was consumed, false if none
-     *  was.  In a multi-producer configuration, false may also
-     *  be returned on spurious failure; see Caveats.
+     *  was.  With multiple producers, consume_one may block
+     *  waiting for an in-progress push to finish constructing its element; see
+     *  Caveats.
      */
     template < typename Functor >
     bool consume_one( Functor&& f )
     {
-        return consume_one_impl( std::forward< Functor >( f ), consumer_tag() );
+        return consume_one_impl< true >( std::forward< Functor >( f ) );
+    }
+
+    /** Consumes one element via a functor, allowing spurious failure.
+     *
+     *  Bounded-attempt variant of consume_one(): does not wait for an
+     *  in-progress push to finish constructing its element.  Only viable with
+     *  multiple producers, where false may be returned spuriously;
+     *  see \ref bounded_ticket_queue_caveats "Caveats".
+     *
+     *  \returns true if an element was consumed, false if none
+     *  was or the operation failed spuriously.
+     */
+#if !defined( BOOST_NO_CXX20_HDR_CONCEPTS ) || defined( BOOST_DOXYGEN_INVOKED )
+    template < typename Functor >
+        requires( pop_can_fail_spuriously )
+#else
+    // The sizeof conjunct makes the condition dependent on Functor, so
+    // substitution failure is deferred from class instantiation to the call.
+    template < typename Functor,
+               typename Enabler = typename std::enable_if< pop_can_fail_spuriously && ( sizeof( Functor ) > 0 ) >::type >
+#endif
+    bool consume_one( allow_spurious_failure_t, Functor&& f )
+    {
+        return consume_one_impl< false >( std::forward< Functor >( f ) );
     }
 
     /** Consumes all elements via a functor.
      *
      *  Sequentially pops all elements and applies the functor to
-     *  each.
+     *  each.  With multiple producers, consume_all may block
+     *  waiting for an in-progress push to finish constructing its
+     *  element.
      *
      *  \returns the number of elements consumed.
      */
     template < typename Functor >
     size_t consume_all( Functor&& f )
     {
-        size_t element_count = 0;
-        while ( consume_one( f ) )
-            element_count += 1;
+        return consume_all_impl< true >( std::forward< Functor >( f ) );
+    }
 
-        return element_count;
+    /** Consumes all currently available elements via a functor,
+     *  allowing spurious failure.
+     *
+     *  Bounded-attempt variant of consume_all(): stops at the
+     *  first element that is empty or fails spuriously, without
+     *  waiting for an in-progress push to finish constructing its element.  Only
+     *  viable with multiple producers; see \ref bounded_ticket_queue_caveats "Caveats".
+     *
+     *  \returns the number of elements consumed.
+     */
+#if !defined( BOOST_NO_CXX20_HDR_CONCEPTS ) || defined( BOOST_DOXYGEN_INVOKED )
+    template < typename Functor >
+        requires( pop_can_fail_spuriously )
+#else
+    // The sizeof conjunct makes the condition dependent on Functor, so
+    // substitution failure is deferred from class instantiation to the call.
+    template < typename Functor,
+               typename Enabler = typename std::enable_if< pop_can_fail_spuriously && ( sizeof( Functor ) > 0 ) >::type >
+#endif
+    size_t consume_all( allow_spurious_failure_t, Functor&& f )
+    {
+        return consume_all_impl< false >( std::forward< Functor >( f ) );
     }
 
 private:
 #ifndef BOOST_DOXYGEN_INVOKED
 
-    // ---- push implementations ----
+    // ---- push implementation ----
 
-    template < typename U >
-    bool do_push_impl( U&& t, detail::multi_producer_tag )
+    // Wait=true: spin while a consumer may be about to release the
+    // cell (linearizable, may block).  Wait=false: fail immediately
+    // (bounded attempt, may fail spuriously).
+    template < bool Wait, typename U >
+    bool do_push_impl( U&& t )
     {
         size_t pos = enqueue_pos_.load( detail::memory_order_relaxed );
 
@@ -493,11 +688,26 @@ private:
             intptr_t dif = intptr_t( seq ) - intptr_t( pos );
 
             if ( dif == 0 ) {
-                if ( enqueue_pos_.compare_exchange_weak( pos, pos + 1, detail::memory_order_relaxed ) ) {
-                    c.construct_from( std::forward< U >( t ), pos + 1 );
-                    return true;
+                BOOST_IF_CONSTEXPR ( is_single_producer ) {
+                    enqueue_pos_.store( pos + 1, detail::memory_order_relaxed );
+                } else {
+                    if ( !enqueue_pos_.compare_exchange_weak( pos, pos + 1, detail::memory_order_relaxed ) )
+                        continue;
                 }
-            } else if ( dif < 0 ) {
+                c.construct_from( std::forward< U >( t ), pos + 1 );
+                return true;
+            }
+
+            if ( dif < 0 ) {
+                BOOST_IF_CONSTEXPR ( Wait ) {
+                    if ( !is_single_consumer && pos >= storage_.buffer_capacity_
+                         && dequeue_pos_.load( detail::memory_order_acquire ) > pos - storage_.buffer_capacity_ )
+                        continue;
+                }
+                return false;
+            }
+
+            BOOST_IF_CONSTEXPR ( is_single_producer ) {
                 return false;
             } else {
                 pos = enqueue_pos_.load( detail::memory_order_relaxed );
@@ -505,33 +715,10 @@ private:
         }
     }
 
-    template < typename U >
-    bool do_push_impl( U&& t, detail::single_producer_tag )
-    {
-        size_t   pos = enqueue_pos_.load( detail::memory_order_relaxed );
-        cell&    c   = storage_.get_cell( pos );
-        size_t   seq = c.sequence.load( detail::memory_order_acquire );
-        intptr_t dif = intptr_t( seq ) - intptr_t( pos );
+    // ---- consume_one implementation ----
 
-        if ( dif == 0 ) {
-            enqueue_pos_.store( pos + 1, detail::memory_order_relaxed );
-            c.construct_from( std::forward< U >( t ), pos + 1 );
-            return true;
-        }
-
-        return false;
-    }
-
-    template < typename U >
-    bool do_push( U&& t )
-    {
-        return do_push_impl( std::forward< U >( t ), producer_tag() );
-    }
-
-    // ---- consume_one implementations ----
-
-    template < typename Functor >
-    bool consume_one_impl( Functor&& f, detail::multi_consumer_tag )
+    template < bool Wait, typename Functor >
+    bool consume_one_impl( Functor&& f )
     {
         size_t pos = dequeue_pos_.load( detail::memory_order_relaxed );
 
@@ -541,13 +728,28 @@ private:
             intptr_t dif = intptr_t( seq ) - intptr_t( pos + 1 );
 
             if ( dif == 0 ) {
-                if ( dequeue_pos_.compare_exchange_weak( pos, pos + 1, detail::memory_order_relaxed ) ) {
-                    f( c.take() );
-
-                    c.sequence.store( pos + storage_.buffer_capacity_, detail::memory_order_release );
-                    return true;
+                BOOST_IF_CONSTEXPR ( !is_single_consumer ) {
+                    if ( !dequeue_pos_.compare_exchange_weak( pos, pos + 1, detail::memory_order_relaxed ) )
+                        continue;
                 }
-            } else if ( dif < 0 ) {
+                f( c.take() );
+
+                c.sequence.store( pos + storage_.buffer_capacity_, detail::memory_order_release );
+                BOOST_IF_CONSTEXPR ( is_single_consumer ) {
+                    dequeue_pos_.store( pos + 1, detail::memory_order_relaxed );
+                }
+                return true;
+            }
+
+            if ( dif < 0 ) {
+                BOOST_IF_CONSTEXPR ( Wait ) {
+                    if ( !is_single_producer && enqueue_pos_.load( detail::memory_order_acquire ) > pos )
+                        continue;
+                }
+                return false;
+            }
+
+            BOOST_IF_CONSTEXPR ( is_single_consumer ) {
                 return false;
             } else {
                 pos = dequeue_pos_.load( detail::memory_order_relaxed );
@@ -555,43 +757,14 @@ private:
         }
     }
 
-    template < typename Functor >
-    bool consume_one_impl( Functor&& f, detail::single_consumer_tag )
+    template < bool Wait, typename Functor >
+    size_t consume_all_impl( Functor&& f )
     {
-        size_t pos = dequeue_pos_.load( detail::memory_order_relaxed );
-        cell&  c   = storage_.get_cell( pos );
-        size_t seq = c.sequence.load( detail::memory_order_acquire );
+        size_t element_count = 0;
+        while ( consume_one_impl< Wait >( f ) )
+            element_count += 1;
 
-        if ( seq != pos + 1 )
-            return false;
-
-        f( c.take() );
-
-        c.sequence.store( pos + storage_.buffer_capacity_, detail::memory_order_release );
-        dequeue_pos_.store( pos + 1, detail::memory_order_relaxed );
-        return true;
-    }
-
-    // ---- is_lock_free implementations ----
-
-    bool is_lock_free_impl( detail::single_producer_tag, detail::single_consumer_tag ) const
-    {
-        return true;
-    }
-
-    bool is_lock_free_impl( detail::single_producer_tag, detail::multi_consumer_tag ) const
-    {
-        return dequeue_pos_.is_lock_free();
-    }
-
-    bool is_lock_free_impl( detail::multi_producer_tag, detail::single_consumer_tag ) const
-    {
-        return enqueue_pos_.is_lock_free();
-    }
-
-    bool is_lock_free_impl( detail::multi_producer_tag, detail::multi_consumer_tag ) const
-    {
-        return enqueue_pos_.is_lock_free() && dequeue_pos_.is_lock_free();
+        return element_count;
     }
 
     // ---- data members ----

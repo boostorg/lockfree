@@ -113,7 +113,6 @@ struct bounded_ticket_queue_stress_tester
     template < typename queue >
     void run( queue& q )
     {
-        BOOST_WARN( q.is_lock_free() );
         writers_finished.store( 0 );
 
         boost::thread_group writer;
