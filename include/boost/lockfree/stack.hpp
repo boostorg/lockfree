@@ -14,32 +14,22 @@
 
 
 #include <boost/assert.hpp>
-#include <boost/core/allocator_access.hpp>
 #include <boost/core/no_exceptions_support.hpp>
 #include <boost/core/span.hpp>
-#include <boost/parameter/optional.hpp>
-#include <boost/parameter/parameters.hpp>
-#include <boost/static_assert.hpp>
 
 #include <boost/lockfree/detail/atomic.hpp>
 #include <boost/lockfree/detail/freelist.hpp>
-#include <boost/lockfree/detail/parameter.hpp>
+#include <boost/lockfree/detail/options.hpp>
 #include <boost/lockfree/detail/tagged_ptr.hpp>
 #include <boost/lockfree/detail/uses_optional.hpp>
 #include <boost/lockfree/lockfree_forward.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <tuple>
 #include <type_traits>
 
 namespace boost { namespace lockfree {
-namespace detail {
-
-typedef parameter::parameters< boost::parameter::optional< tag::allocator >, boost::parameter::optional< tag::capacity > >
-    stack_signature;
-
-} // namespace detail
-
 /** The stack class provides a multi-writer/multi-reader stack, pushing and popping is lock-free,
  *  construction/destruction has to be synchronized. It uses a freelist for memory management,
  *  freed nodes are pushed to the freelist and not returned to the OS before the stack is destroyed.
@@ -71,9 +61,9 @@ class stack
 {
 private:
 #ifndef BOOST_DOXYGEN_INVOKED
-    BOOST_STATIC_ASSERT( std::is_copy_constructible< T >::value || std::is_move_constructible< T >::value );
+    static_assert( std::is_copy_constructible< T >::value || std::is_move_constructible< T >::value );
 
-    typedef typename detail::stack_signature::bind< Options... >::type bound_args;
+    typedef detail::options< Options... > bound_args;
 
     static const bool   has_capacity       = detail::extract_capacity< bound_args >::has_capacity;
     static const size_t capacity           = detail::extract_capacity< bound_args >::capacity;
@@ -109,7 +99,7 @@ private:
     // check compile-time capacity
     static constexpr bool capacity_is_valid = has_capacity ? capacity - 1 < std::numeric_limits< std::uint16_t >::max()
                                                            : true;
-    BOOST_STATIC_ASSERT( capacity_is_valid );
+    static_assert( capacity_is_valid );
 
     struct implementation_defined
     {
@@ -148,7 +138,7 @@ public:
         :
         pool( node_allocator(), capacity )
     {
-        // Don't use BOOST_STATIC_ASSERT() here since it will be evaluated when compiling
+        // Don't use static_assert() here since it will be evaluated when compiling
         // this function and this function may be compiled even when it isn't being used.
         BOOST_ASSERT( has_capacity );
         initialize();
@@ -164,7 +154,7 @@ public:
 #else
     template < typename U, typename Enabler = std::enable_if< has_capacity > >
 #endif
-    explicit stack( typename boost::allocator_rebind< node_allocator, U >::type const& alloc ) :
+    explicit stack( typename std::allocator_traits< node_allocator >::template rebind_alloc< U > const& alloc ) :
         pool( alloc, capacity )
     {
         initialize();
@@ -224,7 +214,7 @@ public:
 #else
     template < typename U, typename Enabler = std::enable_if< !has_capacity > >
 #endif
-    stack( size_type n, typename boost::allocator_rebind< node_allocator, U >::type const& alloc ) :
+    stack( size_type n, typename std::allocator_traits< node_allocator >::template rebind_alloc< U > const& alloc ) :
         pool( alloc, n )
     {
         initialize();
@@ -601,7 +591,6 @@ public:
         } );
     }
 
-#if !defined( BOOST_NO_CXX17_HDR_OPTIONAL ) || defined( BOOST_DOXYGEN_INVOKED )
     /** Pops object from stack, returning a std::optional<>
      *
      * \returns `std::optional` with value if successful, `std::nullopt` if stack is empty.
@@ -635,7 +624,6 @@ public:
         else
             return std::nullopt;
     }
-#endif
 
     /** Pops object from stack.
      *

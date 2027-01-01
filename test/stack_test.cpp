@@ -297,7 +297,6 @@ BOOST_AUTO_TEST_CASE( move_semantics )
     stk.consume_all( []( std::unique_ptr< int > ) {} );
 }
 
-#if !defined( BOOST_NO_CXX17_HDR_OPTIONAL )
 
 BOOST_AUTO_TEST_CASE( queue_uses_optional )
 {
@@ -323,7 +322,6 @@ BOOST_AUTO_TEST_CASE( stack_uses_optional_capacity )
     BOOST_TEST_REQUIRE( pop_to_optional );
 }
 
-#endif
 
 BOOST_AUTO_TEST_CASE( stack_consume_all_atomic_order_test )
 {

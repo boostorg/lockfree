@@ -143,7 +143,7 @@ BOOST_AUTO_TEST_CASE( mpsc_weak_queue_convert_pop_test )
 
 
     {
-        boost::shared_ptr< int > i2;
+        std::shared_ptr< int > i2;
         BOOST_TEST_REQUIRE( f.pop( i2 ) );
         BOOST_TEST_REQUIRE( *i2 == 2 );
     }
@@ -226,7 +226,6 @@ BOOST_AUTO_TEST_CASE( move_semantics )
     stk.consume_all( []( int ) {} );
 }
 
-#if !defined( BOOST_NO_CXX17_HDR_OPTIONAL )
 
 BOOST_AUTO_TEST_CASE( mpsc_weak_queue_uses_optional )
 {
@@ -252,7 +251,6 @@ BOOST_AUTO_TEST_CASE( mpsc_weak_queue_uses_optional_capacity )
     BOOST_TEST_REQUIRE( pop_to_optional );
 }
 
-#endif
 
 BOOST_AUTO_TEST_CASE( fixed_size_mpsc_weak_queue_test_exhausted )
 {

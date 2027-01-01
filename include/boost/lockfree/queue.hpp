@@ -17,18 +17,17 @@
 #endif
 
 #include <boost/assert.hpp>
-#include <boost/core/allocator_access.hpp>
-#include <boost/parameter/optional.hpp>
-#include <boost/parameter/parameters.hpp>
-#include <boost/static_assert.hpp>
 
 #include <boost/lockfree/detail/atomic.hpp>
 #include <boost/lockfree/detail/copy_payload.hpp>
 #include <boost/lockfree/detail/freelist.hpp>
-#include <boost/lockfree/detail/parameter.hpp>
+#include <boost/lockfree/detail/options.hpp>
 #include <boost/lockfree/detail/tagged_ptr.hpp>
 #include <boost/lockfree/detail/uses_optional.hpp>
 #include <boost/lockfree/lockfree_forward.hpp>
+
+#include <memory>
+#include <type_traits>
 
 
 #if defined( _MSC_VER )
@@ -45,16 +44,6 @@
 
 
 namespace boost { namespace lockfree {
-
-#ifndef BOOST_DOXYGEN_INVOKED
-namespace detail {
-
-typedef parameter::parameters< boost::parameter::optional< tag::allocator >, boost::parameter::optional< tag::capacity > >
-    queue_signature;
-
-} /* namespace detail */
-#endif
-
 
 /** The queue class provides a multi-writer/multi-reader queue, pushing and popping is lock-free,
  *  construction/destruction has to be synchronized. It uses a freelist for memory management,
@@ -92,10 +81,10 @@ class queue
 private:
 #ifndef BOOST_DOXYGEN_INVOKED
 
-    BOOST_STATIC_ASSERT( ( std::is_trivially_destructible< T >::value ) );
-    BOOST_STATIC_ASSERT( ( std::is_trivially_copy_assignable< T >::value ) );
+    static_assert( std::is_trivially_destructible< T >::value );
+    static_assert( std::is_trivially_copy_assignable< T >::value );
 
-    typedef typename detail::queue_signature::bind< Options... >::type bound_args;
+    typedef detail::options< Options... > bound_args;
 
     static constexpr bool   has_capacity = detail::extract_capacity< bound_args >::has_capacity;
     static constexpr size_t capacity
@@ -176,7 +165,7 @@ public:
         :
         pool( node_allocator(), capacity )
     {
-        // Don't use BOOST_STATIC_ASSERT() here since it will be evaluated when compiling
+        // Don't use static_assert() here since it will be evaluated when compiling
         // this function and this function may be compiled even when it isn't being used.
         BOOST_ASSERT( has_capacity );
         initialize();
@@ -192,7 +181,7 @@ public:
 #else
     template < typename U, typename Enabler = std::enable_if< has_capacity > >
 #endif
-    explicit queue( typename boost::allocator_rebind< node_allocator, U >::type const& alloc ) :
+    explicit queue( typename std::allocator_traits< node_allocator >::template rebind_alloc< U > const& alloc ) :
         pool( alloc, capacity )
     {
         initialize();
@@ -246,7 +235,7 @@ public:
 #else
     template < typename U, typename Enabler = std::enable_if< !has_capacity > >
 #endif
-    queue( size_type n, typename boost::allocator_rebind< node_allocator, U >::type const& alloc ) :
+    queue( size_type n, typename std::allocator_traits< node_allocator >::template rebind_alloc< U > const& alloc ) :
         pool( alloc, n + 1 )
     {
         initialize();
@@ -512,7 +501,6 @@ public:
         }
     }
 
-#if !defined( BOOST_NO_CXX17_HDR_OPTIONAL ) || defined( BOOST_DOXYGEN_INVOKED )
     /** Pops object from queue, returning a std::optional<>
      *
      * \returns `std::optional` with value if successful, `std::nullopt` if queue is empty.
@@ -546,7 +534,6 @@ public:
         else
             return std::nullopt;
     }
-#endif
 
     /** Pops object from queue.
      *

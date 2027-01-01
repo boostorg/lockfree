@@ -18,14 +18,11 @@
 #endif
 
 #include <boost/assert.hpp>
-#include <boost/core/allocator_access.hpp>
 #include <boost/core/span.hpp>
-#include <boost/parameter/optional.hpp>
-#include <boost/parameter/parameters.hpp>
 
 #include <boost/lockfree/detail/atomic.hpp>
 #include <boost/lockfree/detail/copy_payload.hpp>
-#include <boost/lockfree/detail/parameter.hpp>
+#include <boost/lockfree/detail/options.hpp>
 #include <boost/lockfree/detail/power_of_two.hpp>
 #include <boost/lockfree/detail/prefix.hpp>
 #include <boost/lockfree/detail/uses_optional.hpp>
@@ -34,6 +31,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <type_traits>
 
 #if defined( _MSC_VER )
@@ -46,12 +44,6 @@ namespace boost { namespace lockfree {
 
 #ifndef BOOST_DOXYGEN_INVOKED
 namespace detail {
-
-typedef parameter::parameters< boost::parameter::optional< tag::allocator >,
-                               boost::parameter::optional< tag::capacity >,
-                               boost::parameter::optional< tag::single_producer >,
-                               boost::parameter::optional< tag::single_consumer > >
-    bounded_ticket_queue_signature;
 
 struct multi_producer_tag
 {};
@@ -128,7 +120,7 @@ class bounded_ticket_queue
 private:
 #ifndef BOOST_DOXYGEN_INVOKED
 
-    typedef typename detail::bounded_ticket_queue_signature::bind< Options... >::type bound_args;
+    typedef detail::options< Options... > bound_args;
 
     static constexpr bool   has_capacity          = detail::extract_capacity< bound_args >::has_capacity;
     static constexpr size_t compile_time_capacity = detail::extract_capacity< bound_args >::capacity;
@@ -405,7 +397,6 @@ public:
         } );
     }
 
-#if !defined( BOOST_NO_CXX17_HDR_OPTIONAL ) || defined( BOOST_DOXYGEN_INVOKED )
     /** Pops an element, returning a std::optional<T>.
      *
      *  \returns std::optional containing the value on success,
@@ -440,7 +431,6 @@ public:
         else
             return std::nullopt;
     }
-#endif
 
     // ---- batch consumption ----
 

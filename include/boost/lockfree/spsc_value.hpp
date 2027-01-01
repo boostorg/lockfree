@@ -17,26 +17,14 @@
 #endif
 
 #include <boost/lockfree/detail/atomic.hpp>
-#include <boost/lockfree/detail/parameter.hpp>
+#include <boost/lockfree/detail/options.hpp>
 #include <boost/lockfree/detail/uses_optional.hpp>
 #include <boost/lockfree/lockfree_forward.hpp>
 #include <boost/lockfree/policies.hpp>
 
-#include <boost/parameter/optional.hpp>
-#include <boost/parameter/parameters.hpp>
 
 #include <array>
 #include <cstdint>
-
-#ifndef BOOST_DOXYGEN_INVOKED
-
-#    ifdef BOOST_NO_CXX17_IF_CONSTEXPR
-#        define ifconstexpr
-#    else
-#        define ifconstexpr constexpr
-#    endif
-
-#endif
 
 namespace boost { namespace lockfree {
 
@@ -55,8 +43,7 @@ struct spsc_value
 {
 #ifndef BOOST_DOXYGEN_INVOKED
 private:
-    using spsc_value_signature = parameter::parameters< boost::parameter::optional< tag::allow_multiple_reads > >;
-    using bound_args           = typename spsc_value_signature::bind< Options... >::type;
+    using bound_args = detail::options< Options... >;
 
     static const bool allow_multiple_reads = detail::extract_allow_multiple_reads< bound_args >::value;
 
@@ -71,7 +58,7 @@ public:
      * */
     explicit spsc_value()
     {
-        if ifconstexpr ( allow_multiple_reads ) {
+        if constexpr ( allow_multiple_reads ) {
             // populate initial reader
             m_write_index = tagged_index {
                 1,
@@ -134,7 +121,6 @@ public:
      * */
     bool read( T& ret )
     {
-#ifndef BOOST_NO_CXX17_IF_CONSTEXPR
         bool read_index_updated = swap_read_buffer();
 
         if constexpr ( allow_multiple_reads ) {
@@ -146,12 +132,8 @@ public:
         }
 
         return true;
-#else
-        return read_helper( ret, std::integral_constant< bool, allow_multiple_reads > {} );
-#endif
     }
 
-#if !defined( BOOST_NO_CXX17_HDR_OPTIONAL ) || defined( BOOST_DOXYGEN_INVOKED )
     /** Reads content of the \ref boost::lockfree::spsc_value "spsc_value", returning an optional
      *
      * \pre     only one thread is allowed to write data to the \ref boost::lockfree::spsc_value "spsc_value"
@@ -169,7 +151,6 @@ public:
         else
             return std::nullopt;
     }
-#endif
 
     /** consumes value via a functor
      *
@@ -183,7 +164,6 @@ public:
     template < typename Functor >
     bool consume( Functor&& f )
     {
-#ifndef BOOST_NO_CXX17_IF_CONSTEXPR
         bool read_index_updated = swap_read_buffer();
 
         if constexpr ( allow_multiple_reads ) {
@@ -195,54 +175,10 @@ public:
         }
 
         return true;
-#else
-        return consume_helper( f, std::integral_constant< bool, allow_multiple_reads > {} );
-#endif
     }
 
 private:
 #ifndef BOOST_DOXYGEN_INVOKED
-    using allow_multiple_reads_true  = std::true_type;
-    using allow_multiple_reads_false = std::false_type;
-
-#    ifdef BOOST_NO_CXX17_IF_CONSTEXPR
-    template < typename Functor >
-    bool consume_helper( Functor&& f, allow_multiple_reads_true = {} )
-    {
-        swap_read_buffer();
-        f( m_buffer[ m_read_index.index() ].value );
-        return true;
-    }
-
-    template < typename Functor >
-    bool consume_helper( Functor&& f, allow_multiple_reads_false = {} )
-    {
-        bool read_index_updated = swap_read_buffer();
-        if ( !read_index_updated )
-            return false;
-        f( std::move( m_buffer[ m_read_index.index() ].value ) );
-        return true;
-    }
-
-    template < typename TT >
-    bool read_helper( TT& ret, allow_multiple_reads_true = {} )
-    {
-        swap_read_buffer();
-        ret = m_buffer[ m_read_index.index() ].value;
-        return true;
-    }
-
-    template < typename TT >
-    bool read_helper( TT& ret, allow_multiple_reads_false = {} )
-    {
-        bool read_index_updated = swap_read_buffer();
-        if ( !read_index_updated )
-            return false;
-        ret = std::move( m_buffer[ m_read_index.index() ].value );
-        return true;
-    }
-#    endif
-
     void swap_write_buffer()
     {
         tagged_index old_avail_index = m_available_index.exchange(
@@ -258,7 +194,7 @@ private:
     {
         constexpr bool use_compare_exchange = false; // exchange is most likely faster
 
-        if ifconstexpr ( use_compare_exchange ) {
+        if constexpr ( use_compare_exchange ) {
             tagged_index new_avail_index = m_read_index;
 
             tagged_index current_avail_index_with_tag = tagged_index {
@@ -330,7 +266,5 @@ private:
 };
 
 }} // namespace boost::lockfree
-
-#undef ifconstexpr
 
 #endif /* BOOST_LOCKFREE_SPSC_VALUE_HPP_INCLUDED */
