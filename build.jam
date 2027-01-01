@@ -26,4 +26,5 @@ explicit
     ;
 
 call-if : boost-library lockfree
+    : install boost_lockfree
     ;
