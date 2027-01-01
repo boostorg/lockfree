@@ -17,15 +17,11 @@
 #include <stdexcept>
 
 #include <boost/align/align_up.hpp>
-#if __cplusplus < 201703L
-#    include <boost/align/aligned_allocator_adaptor.hpp>
-#endif
 #include <boost/config.hpp>
-#include <boost/static_assert.hpp>
 #include <boost/throw_exception.hpp>
 
 #include <boost/lockfree/detail/atomic.hpp>
-#include <boost/lockfree/detail/parameter.hpp>
+#include <boost/lockfree/detail/options.hpp>
 #include <boost/lockfree/detail/tagged_ptr.hpp>
 
 #if defined( _MSC_VER )
@@ -38,35 +34,16 @@ namespace boost { namespace lockfree { namespace detail {
 
 //----------------------------------------------------------------------------------------------------------------------
 
-template < typename Alloc, std::size_t Align = cacheline_bytes >
-struct select_allocator
-{
-#if __cplusplus >= 201703L
-    typedef Alloc type;
-#else
-    typedef boost::alignment::aligned_allocator_adaptor< Alloc, Align > type;
-#endif
-};
-
-template < typename Alloc, std::size_t Align = cacheline_bytes >
-using select_allocator_t = typename select_allocator< Alloc, Align >::type;
-
-//----------------------------------------------------------------------------------------------------------------------
-
 template < typename T, typename Alloc = std::allocator< T > >
-class alignas( hardware_destructive_interference_size ) freelist_stack : select_allocator_t< Alloc >
+class alignas( hardware_destructive_interference_size ) freelist_stack : Alloc
 {
-    typedef select_allocator_t< Alloc > allocator_type;
+    typedef Alloc allocator_type;
 
     struct BOOST_MAY_ALIAS freelist_node
     {
-#if __cplusplus >= 201703L
         static constexpr std::size_t freelist_node_alignment = alignof( T );
-#else
-        static constexpr std::size_t freelist_node_alignment = alignof( std::max_align_t );
-#endif
-        static constexpr auto tagged_ptr_alignment = alignof( tagged_ptr< freelist_node > );
-        static constexpr auto member_alignment     = std::max( freelist_node_alignment, tagged_ptr_alignment );
+        static constexpr auto        tagged_ptr_alignment    = alignof( tagged_ptr< freelist_node > );
+        static constexpr auto        member_alignment = std::max( freelist_node_alignment, tagged_ptr_alignment );
 
         alignas( member_alignment ) tagged_ptr< freelist_node > next;
     };
@@ -367,7 +344,7 @@ template < typename T, std::size_t size >
 struct alignas( cacheline_bytes ) compiletime_sized_freelist_storage
 {
     // array-based freelists only support a 16bit address space.
-    BOOST_STATIC_ASSERT( size < 65536 );
+    static_assert( size < 65536 );
 
     std::array< char, size * sizeof( T ) + 64 > data;
 
@@ -393,11 +370,11 @@ struct alignas( cacheline_bytes ) compiletime_sized_freelist_storage
 //----------------------------------------------------------------------------------------------------------------------
 
 template < typename T, typename Alloc = std::allocator< T > >
-struct runtime_sized_freelist_storage : select_allocator_t< Alloc >
+struct runtime_sized_freelist_storage : Alloc
 {
-    typedef select_allocator_t< Alloc > allocator_type;
-    T*                                  nodes_;
-    std::size_t                         node_count_;
+    typedef Alloc allocator_type;
+    T*            nodes_;
+    std::size_t   node_count_;
 
     template < typename Allocator >
     runtime_sized_freelist_storage( Allocator const& alloc, std::size_t count ) :

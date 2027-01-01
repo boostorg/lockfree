@@ -12,6 +12,10 @@ option(BOOST_LOCKFREE_BUILD_TESTS "Build boost::lockfree tests" OFF)
 option(BOOST_LOCKFREE_TESTS_STRESSTEST "Build boost::lockfree with more excessive stress tests" OFF)
 option(BOOST_LOCKFREE_USE_FILE_SET "Use FILE_SET for boost::lockfree" OFF)
 
+if (NOT DEFINED CMAKE_CXX_STANDARD)
+    set(CMAKE_CXX_STANDARD 17)
+endif()
+
 add_library(boost_lockfree INTERFACE)
 add_library(Boost::lockfree ALIAS boost_lockfree)
 
@@ -29,7 +33,7 @@ if (CMAKE_VERSION VERSION_GREATER_EQUAL 3.23 AND BOOST_LOCKFREE_USE_FILE_SET)
         include/boost/lockfree/detail/atomic.hpp
         include/boost/lockfree/detail/copy_payload.hpp
         include/boost/lockfree/detail/freelist.hpp
-        include/boost/lockfree/detail/parameter.hpp
+        include/boost/lockfree/detail/options.hpp
         include/boost/lockfree/detail/power_of_two.hpp
         include/boost/lockfree/detail/prefix.hpp
         include/boost/lockfree/detail/tagged_ptr.hpp
@@ -42,7 +46,7 @@ if (CMAKE_VERSION VERSION_GREATER_EQUAL 3.23 AND BOOST_LOCKFREE_USE_FILE_SET)
     target_sources(boost_lockfree PUBLIC FILE_SET HEADERS FILES ${Headers} )
 endif()
 
-target_compile_features(boost_lockfree INTERFACE cxx_std_14)
+target_compile_features(boost_lockfree INTERFACE cxx_std_17)
 
 target_link_libraries(boost_lockfree
   INTERFACE
@@ -51,7 +55,6 @@ target_link_libraries(boost_lockfree
     Boost::atomic
     Boost::config
     Boost::core
-    Boost::parameter
     Boost::predef
     Boost::utility
 )

@@ -150,7 +150,7 @@ _lockfree_ implements six lock-free data structures:
 
 [h3 Data Structure Configuration]
 
-The data structures can be configured with [@boost:/libs/parameter/doc/html/index.html Boost.Parameter]-style templates:
+The data structures can be configured with template options, which may be given in any order:
 
 [variablelist
     [[[classref boost::lockfree::fixed_sized]]
@@ -294,8 +294,7 @@ problem is the blocking emulation of lock-free atomics, which in the current imp
 
 [section Supported Platforms & Compilers]
 
-_lockfree_ requires a c++14 compliant compiler. Users of MSVC are strongly recommended to use 2017 or higher. For 2015
-=_ENABLE_ATOMIC_ALIGNMENT_FIX= needs to be defined.
+_lockfree_ requires a c++17 compliant compiler. Users of MSVC are required to use Visual Studio 2017 (15.7) or higher.
 
 [endsect]
 

@@ -38,8 +38,8 @@ jobs:
     uses: boostorg/boost-ci/.github/workflows/reusable.yml@master
     with:
       enable_cmake: true
-      exclude_cxxstd: '98,03,0x,11'
-      exclude_compiler: 'gcc-4.7,gcc-5'
+      exclude_cxxstd: '98,03,0x,11,14'
+      exclude_compiler: 'gcc-4.7,gcc-5,gcc-6'
       exclude_os: 'ubuntu:16.04'
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

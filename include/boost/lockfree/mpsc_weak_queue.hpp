@@ -16,17 +16,14 @@
 #endif
 
 #include <boost/assert.hpp>
-#include <boost/core/allocator_access.hpp>
-#include <boost/parameter/optional.hpp>
-#include <boost/parameter/parameters.hpp>
-#include <boost/static_assert.hpp>
 
 #include <boost/lockfree/detail/atomic.hpp>
 #include <boost/lockfree/detail/freelist.hpp>
-#include <boost/lockfree/detail/parameter.hpp>
+#include <boost/lockfree/detail/options.hpp>
 #include <boost/lockfree/detail/uses_optional.hpp>
 #include <boost/lockfree/lockfree_forward.hpp>
 
+#include <memory>
 #include <type_traits>
 
 
@@ -42,18 +39,6 @@
 
 
 namespace boost { namespace lockfree {
-
-#ifndef BOOST_DOXYGEN_INVOKED
-namespace detail {
-
-typedef parameter::parameters< boost::parameter::optional< tag::allocator >,
-                               boost::parameter::optional< tag::capacity >,
-                               boost::parameter::optional< tag::freelist >,
-                               boost::parameter::optional< tag::fixed_sized > >
-    mpsc_weak_queue_signature;
-
-} /* namespace detail */
-#endif
 
 
 /** Multi-producer/single-consumer queue based on Dmitry Vyukov's MPSC algorithm.
@@ -110,7 +95,7 @@ class mpsc_weak_queue
 private:
 #ifndef BOOST_DOXYGEN_INVOKED
 
-    typedef typename detail::mpsc_weak_queue_signature::bind< Options... >::type bound_args;
+    typedef detail::options< Options... > bound_args;
 
     static constexpr bool use_freelist_default = true;
     static constexpr bool use_freelist         = detail::extract_freelist< bound_args, use_freelist_default >::value;
@@ -219,7 +204,7 @@ public:
 #else
     template < typename U, typename Enabler = std::enable_if< has_capacity || !use_freelist > >
 #endif
-    explicit mpsc_weak_queue( typename boost::allocator_rebind< node_allocator, U >::type const& alloc ) :
+    explicit mpsc_weak_queue( typename std::allocator_traits< node_allocator >::template rebind_alloc< U > const& alloc ) :
         pool( alloc, capacity )
     {
         initialize();
@@ -500,7 +485,6 @@ public:
         } );
     }
 
-#if !defined( BOOST_NO_CXX17_HDR_OPTIONAL ) || defined( BOOST_DOXYGEN_INVOKED )
     /** Pops an element, returning a std::optional<T>.
      *
      * \returns std::optional containing the value on success,
@@ -536,7 +520,6 @@ public:
         else
             return std::nullopt;
     }
-#endif
 
     /** Pops an element without synchronization.
      *

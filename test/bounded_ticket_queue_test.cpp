@@ -164,7 +164,7 @@ BOOST_AUTO_TEST_CASE( mpmc_convert_pop_test )
     }
 
     {
-        boost::shared_ptr< int > i2;
+        std::shared_ptr< int > i2;
         BOOST_TEST_REQUIRE( f.pop( i2 ) );
         BOOST_TEST_REQUIRE( *i2 == 2 );
     }
@@ -229,7 +229,6 @@ BOOST_AUTO_TEST_CASE( mpmc_move_semantics )
     q.consume_all( []( int ) {} );
 }
 
-#if !defined( BOOST_NO_CXX17_HDR_OPTIONAL )
 
 BOOST_AUTO_TEST_CASE( mpmc_uses_optional )
 {
@@ -255,7 +254,6 @@ BOOST_AUTO_TEST_CASE( mpmc_uses_optional_capacity )
     BOOST_TEST_REQUIRE( pop_to_optional );
 }
 
-#endif
 
 BOOST_AUTO_TEST_CASE( mpmc_empty_pop_test )
 {
@@ -479,7 +477,7 @@ BOOST_AUTO_TEST_CASE( mpsc_convert_pop_test )
     }
 
     {
-        boost::shared_ptr< int > i2;
+        std::shared_ptr< int > i2;
         BOOST_TEST_REQUIRE( f.pop( i2 ) );
         BOOST_TEST_REQUIRE( *i2 == 2 );
     }

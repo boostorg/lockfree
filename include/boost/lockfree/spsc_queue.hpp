@@ -22,13 +22,10 @@
 #include <type_traits>
 
 #include <boost/assert.hpp>
-#include <boost/core/allocator_access.hpp>
 #include <boost/core/span.hpp>
-#include <boost/parameter/optional.hpp>
-#include <boost/parameter/parameters.hpp>
 
 #include <boost/lockfree/detail/atomic.hpp>
-#include <boost/lockfree/detail/parameter.hpp>
+#include <boost/lockfree/detail/options.hpp>
 #include <boost/lockfree/detail/power_of_two.hpp>
 #include <boost/lockfree/detail/prefix.hpp>
 #include <boost/lockfree/detail/uses_optional.hpp>
@@ -58,10 +55,7 @@ class spsc_queue
 {
 private:
 #ifndef BOOST_DOXYGEN_INVOKED
-    typedef parameter::parameters< boost::parameter::optional< tag::capacity >, boost::parameter::optional< tag::allocator > >
-        spsc_queue_signature;
-
-    typedef typename spsc_queue_signature::bind< Options... >::type bound_args;
+    typedef detail::options< Options... > bound_args;
 
     static constexpr bool   has_capacity          = detail::extract_capacity< bound_args >::has_capacity;
     static constexpr size_t compile_time_capacity = detail::extract_capacity< bound_args >::capacity;
@@ -281,7 +275,7 @@ public:
 #else
     template < typename U, typename Enabler = std::enable_if< !runtime_sized > >
 #endif
-    explicit spsc_queue( typename boost::allocator_rebind< allocator, U >::type const& )
+    explicit spsc_queue( typename std::allocator_traits< allocator >::template rebind_alloc< U > const& )
     {}
 
     /** Constructs a spsc_queue with a custom allocator
@@ -324,7 +318,8 @@ public:
 #else
     template < typename U, typename Enabler = std::enable_if< runtime_sized > >
 #endif
-    spsc_queue( size_type element_count, typename boost::allocator_rebind< allocator, U >::type const& alloc ) :
+    spsc_queue( size_type                                                                      element_count,
+                typename std::allocator_traits< allocator >::template rebind_alloc< U > const& alloc ) :
         storage_( element_count, alloc )
     {}
 
@@ -591,7 +586,6 @@ public:
         } );
     }
 
-#if !defined( BOOST_NO_CXX17_HDR_OPTIONAL ) || defined( BOOST_DOXYGEN_INVOKED )
     /** Pops object from spsc_queue, returning a std::optional<>
      *
      * \returns `std::optional` with value if successful, `std::nullopt` if spsc_queue is empty.
@@ -625,7 +619,6 @@ public:
         else
             return std::nullopt;
     }
-#endif
 
     // ---- batch consume ----
 

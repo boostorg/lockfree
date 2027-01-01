@@ -7,7 +7,8 @@ if(BOOST_CI_INSTALL_TEST)
     if(NOT TARGET Boost::lockfree)
         add_library(Boost::lockfree INTERFACE IMPORTED)
         set_target_properties(Boost::lockfree PROPERTIES
-            INTERFACE_INCLUDE_DIRECTORIES "${Boost_INCLUDE_DIRS}")
+            INTERFACE_INCLUDE_DIRECTORIES "${Boost_INCLUDE_DIRS}"
+            INTERFACE_COMPILE_FEATURES cxx_std_17)
     endif()
 else()
     find_package(boost_lockfree REQUIRED)

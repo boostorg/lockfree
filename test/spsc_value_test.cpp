@@ -120,7 +120,6 @@ BOOST_AUTO_TEST_CASE( spsc_value_test_move_only_type )
     BOOST_TEST_REQUIRE( v.read( out ) == false );
 }
 
-#if !defined( BOOST_NO_CXX17_HDR_OPTIONAL )
 
 BOOST_AUTO_TEST_CASE( spsc_value_uses_optional )
 {
@@ -154,7 +153,6 @@ BOOST_AUTO_TEST_CASE( spsc_value_uses_optional_allow_multiple_reads )
     BOOST_TEST_REQUIRE( is_100 );
 }
 
-#endif
 
 BOOST_AUTO_TEST_CASE( spsc_value_consume_test )
 {

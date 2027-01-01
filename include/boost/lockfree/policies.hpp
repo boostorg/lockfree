@@ -14,55 +14,9 @@
 #    pragma once
 #endif
 
-#include <boost/parameter/template_keyword.hpp>
-
-#include <type_traits>
+#include <cstddef>
 
 namespace boost { namespace lockfree {
-
-#ifndef BOOST_DOXYGEN_INVOKED
-namespace tag {
-struct allocator;
-struct fixed_sized;
-struct capacity;
-struct allow_multiple_reads;
-struct freelist;
-struct single_producer;
-struct single_consumer;
-} // namespace tag
-
-template < bool IsFixedSized >
-struct fixed_sized : boost::parameter::template_keyword< tag::fixed_sized, std::integral_constant< bool, IsFixedSized > >
-{};
-
-template < size_t Size >
-struct capacity : boost::parameter::template_keyword< tag::capacity, std::integral_constant< size_t, Size > >
-{};
-
-template < class Alloc >
-struct allocator : boost::parameter::template_keyword< tag::allocator, Alloc >
-{};
-
-template < bool AllowMultipleReads >
-struct allow_multiple_reads :
-    boost::parameter::template_keyword< tag::allow_multiple_reads, std::integral_constant< bool, AllowMultipleReads > >
-{};
-
-template < bool UseFreelist >
-struct freelist : boost::parameter::template_keyword< tag::freelist, std::integral_constant< bool, UseFreelist > >
-{};
-
-template < bool IsSingleProducer >
-struct single_producer :
-    boost::parameter::template_keyword< tag::single_producer, std::integral_constant< bool, IsSingleProducer > >
-{};
-
-template < bool IsSingleConsumer >
-struct single_consumer :
-    boost::parameter::template_keyword< tag::single_consumer, std::integral_constant< bool, IsSingleConsumer > >
-{};
-
-#else
 
 /** Configures a data structure as \b fixed-sized.
  *
@@ -72,19 +26,22 @@ struct single_consumer :
  * This implies that a data structure is bounded.
  * */
 template < bool IsFixedSized >
-struct fixed_sized;
+struct fixed_sized
+{};
 
 /** Sets the \b capacity of a data structure at compile-time.
  *
  * This implies that a data structure is bounded and fixed-sized.
  * */
-template < size_t Size >
-struct capacity;
+template < std::size_t Size >
+struct capacity
+{};
 
 /** Defines the \b allocator type of a data structure.
  * */
 template < class Alloc >
-struct allocator;
+struct allocator
+{};
 
 /** Configures the spsc_value to consume the value multiple times
  *
@@ -92,7 +49,8 @@ struct allocator;
  * * one cannot move the value out
  * */
 template < bool AllowMultipleReads >
-struct allow_multiple_reads;
+struct allow_multiple_reads
+{};
 
 /** Configures the mpmc_queue to use a freelist.
  *
@@ -100,7 +58,8 @@ struct allow_multiple_reads;
  *
  * */
 template < bool UseFreelist >
-struct freelist;
+struct freelist
+{};
 
 /** Configures a data structure for \b single-producer usage.
  *
@@ -108,7 +67,8 @@ struct freelist;
  *  wait-free. Only one thread may call push concurrently.
  * */
 template < bool IsSingleProducer >
-struct single_producer;
+struct single_producer
+{};
 
 /** Configures a data structure for \b single-consumer usage.
  *
@@ -116,9 +76,8 @@ struct single_producer;
  *  wait-free. Only one thread may call pop concurrently.
  * */
 template < bool IsSingleConsumer >
-struct single_consumer;
-
-#endif
+struct single_consumer
+{};
 
 }} // namespace boost::lockfree
 
