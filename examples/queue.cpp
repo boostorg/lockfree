@@ -44,11 +44,10 @@ void                  consumer( void )
 
 int main( int argc, char* argv[] )
 {
-    using namespace std;
-    cout << "boost::lockfree::queue is ";
+    std::cout << "boost::lockfree::queue is ";
     if ( !queue.is_lock_free() )
-        cout << "not ";
-    cout << "lockfree" << endl;
+        std::cout << "not ";
+    std::cout << "lockfree" << std::endl;
 
     boost::thread_group producer_threads, consumer_threads;
 
@@ -63,7 +62,7 @@ int main( int argc, char* argv[] )
 
     consumer_threads.join_all();
 
-    cout << "produced " << producer_count << " objects." << endl;
-    cout << "consumed " << consumer_count << " objects." << endl;
+    std::cout << "produced " << producer_count << " objects." << std::endl;
+    std::cout << "consumed " << consumer_count << " objects." << std::endl;
 }
 //]
