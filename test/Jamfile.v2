@@ -16,6 +16,11 @@ project
         <library>/boost/test//boost_unit_test_framework
         <library>/boost/thread//boost_thread
         <library>/boost/interprocess//boost_interprocess
+        # the tests use deprecated APIs like is_lock_free()
+        <toolset>gcc:<cxxflags>-Wno-deprecated-declarations
+        <toolset>clang:<cxxflags>-Wno-deprecated-declarations
+        <toolset>darwin:<cxxflags>-Wno-deprecated-declarations
+        <toolset>msvc:<cxxflags>/wd4996
     ;
 
 

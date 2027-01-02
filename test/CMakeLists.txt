@@ -14,6 +14,12 @@ endif()
 
 add_library(boost_lockfree_test_common INTERFACE)
 
+# the tests use deprecated APIs like is_lock_free()
+target_compile_options(boost_lockfree_test_common INTERFACE
+    $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang,IntelLLVM>:-Wno-deprecated-declarations>
+    $<$<CXX_COMPILER_ID:MSVC>:/wd4996>
+)
+
 if (CMAKE_VERSION VERSION_GREATER_EQUAL 3.23)
   target_sources(boost_lockfree_test_common PUBLIC FILE_SET HEADERS FILES test_common.hpp test_helpers.hpp )
   source_group( TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES test_common.hpp test_helpers.hpp)

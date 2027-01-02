@@ -18,24 +18,30 @@ namespace detail {
 
 #if defined( BOOST_LOCKFREE_FORCE_BOOST_ATOMIC )
 using boost::atomic;
+using boost::atomic_thread_fence;
 using boost::memory_order_acq_rel;
 using boost::memory_order_acquire;
 using boost::memory_order_relaxed;
 using boost::memory_order_release;
+using boost::memory_order_seq_cst;
 #else
 using std::atomic;
+using std::atomic_thread_fence;
 using std::memory_order_acq_rel;
 using std::memory_order_acquire;
 using std::memory_order_relaxed;
 using std::memory_order_release;
+using std::memory_order_seq_cst;
 #endif
 
 } // namespace detail
 using detail::atomic;
+using detail::atomic_thread_fence;
 using detail::memory_order_acq_rel;
 using detail::memory_order_acquire;
 using detail::memory_order_relaxed;
 using detail::memory_order_release;
+using detail::memory_order_seq_cst;
 
 }} // namespace boost::lockfree
 
