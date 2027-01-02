@@ -22,15 +22,11 @@ on:
     branches:
       - master
       - develop
-      - bugfix/**
-      - feature/**
-      - fix/**
-      - github/**
-      - pr/**
     paths-ignore:
       - LICENSE
       - meta/**
       - README.md
+  workflow_dispatch:
 
 jobs:
   call-boost-ci:
