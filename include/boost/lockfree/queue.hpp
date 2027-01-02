@@ -29,6 +29,21 @@
 #include <memory>
 #include <type_traits>
 
+#if defined( __SANITIZE_THREAD__ )
+#    define BOOST_LOCKFREE_DETAIL_TSAN
+#elif defined( __has_feature )
+#    if __has_feature( thread_sanitizer )
+#        define BOOST_LOCKFREE_DETAIL_TSAN
+#    endif
+#endif
+
+#ifdef BOOST_LOCKFREE_DETAIL_TSAN
+// provided by the runtime of thread sanitizer, but not declared in its public headers
+extern "C" {
+void AnnotateIgnoreReadsBegin( const char* file, int line );
+void AnnotateIgnoreReadsEnd( const char* file, int line );
+}
+#endif
 
 #if defined( _MSC_VER )
 #    pragma warning( push )
@@ -93,25 +108,32 @@ private:
     static constexpr bool node_based         = !( has_capacity || fixed_sized );
     static constexpr bool compile_time_sized = has_capacity;
 
-    struct BOOST_MAY_ALIAS node
+    struct alignas( detail::cacheline_bytes ) BOOST_MAY_ALIAS node
     {
         typedef typename detail::select_tagged_handle< node, node_based >::tagged_handle_type tagged_node_handle;
         typedef typename detail::select_tagged_handle< node, node_based >::handle_type        handle_type;
 
         template < typename TagT >
         node( T const& v, handle_type null_handle, TagT next_tag ) :
-            next( tagged_node_handle( null_handle, next_tag ) ),
             data( v )
-        {}
+        {
+            next.store( tagged_node_handle( null_handle, next_tag ), memory_order_relaxed );
+        }
 
         template < typename TagT >
-        node( handle_type null_handle, TagT next_tag ) :
-            next( tagged_node_handle( null_handle, next_tag ) )
-        {}
+        node( handle_type null_handle, TagT next_tag )
+        {
+            next.store( tagged_node_handle( null_handle, next_tag ), memory_order_relaxed );
+        }
 
         node() = delete;
 
-        alignas( detail::cacheline_bytes ) atomic< tagged_node_handle > next;
+        // anonymous union: suppresses the non-atomic initialization of `next`, as threads that hold a stale head or
+        // tail may still read it while the node is being recycled
+        union
+        {
+            atomic< tagged_node_handle > next;
+        };
         T data;
     };
 
@@ -127,6 +149,35 @@ private:
         head_.store( dummy_node, memory_order_relaxed );
         tail_.store( dummy_node, memory_order_release );
     }
+
+    // Accesses a payload, which may concurrently be overwritten by another thread. The caller has to discard the value,
+    // if it turns out to be stale.
+    //
+    // Thread sanitizer would report this as data race, so it is told to ignore the reads. In this case we need to
+    // return a copy, in order not to ignore any accesses to user-provided objects.
+#    ifdef BOOST_LOCKFREE_DETAIL_TSAN
+    static T read_possibly_stale_payload( T const& t )
+    {
+        struct ignore_reads
+        {
+            ignore_reads()
+            {
+                AnnotateIgnoreReadsBegin( __FILE__, __LINE__ );
+            }
+            ~ignore_reads()
+            {
+                AnnotateIgnoreReadsEnd( __FILE__, __LINE__ );
+            }
+        } guard;
+
+        return T( t );
+    }
+#    else
+    static T const& read_possibly_stale_payload( T const& t )
+    {
+        return t;
+    }
+#    endif
 
     struct implementation_defined
     {
@@ -454,7 +505,9 @@ public:
      * \post if pop operation is successful, object will be copied to ret.
      * \returns true, if the pop operation is successful, false if queue was empty.
      *
-     * \note Thread-safe and non-blocking. Might modify return argument even if operation fails.
+     * \note Thread-safe and non-blocking. Might modify return argument even if operation fails, if U is the same as T.
+     * \note If U differs from T, the element is converted after it has been removed from the queue.
+     *       If the conversion throws, the element is lost.
      * */
 #if !defined( BOOST_NO_CXX20_HDR_CONCEPTS )
     template < typename U >
@@ -489,12 +542,24 @@ public:
                          * allocation. we can observe a null-pointer here.
                          * */
                         continue;
-                    detail::copy_payload( next_ptr->data, ret );
 
                     tagged_node_handle new_head( pool.get_handle( next ), head.get_next_tag() );
-                    if ( head_.compare_exchange_weak( head, new_head ) ) {
-                        pool.template destruct< true >( head );
-                        return true;
+                    if constexpr ( std::is_same_v< T, U > ) {
+                        auto&& value = read_possibly_stale_payload( next_ptr->data );
+                        detail::copy_payload( value, ret );
+                        if ( head_.compare_exchange_weak( head, new_head ) ) {
+                            pool.template destruct< true >( head );
+                            return true;
+                        }
+                    } else {
+                        // the conversion may have side effects like taking ownership, so it must only happen once we
+                        // have won the element. by then another consumer may recycle the node, so we need a local copy
+                        T value( read_possibly_stale_payload( next_ptr->data ) );
+                        if ( head_.compare_exchange_weak( head, new_head ) ) {
+                            pool.template destruct< true >( head );
+                            detail::copy_payload( value, ret );
+                            return true;
+                        }
                     }
                 }
             }
@@ -555,7 +620,9 @@ public:
      *
      * \returns true, if the pop operation is successful, false if queue was empty.
      *
-     * \note Not thread-safe, but non-blocking. Might modify return argument even if operation fails.
+     * \note Not thread-safe, but non-blocking.
+     * \note The element is converted after it has been removed from the queue.
+     *       If the conversion throws, the element is lost.
      *
      * */
 #if !defined( BOOST_NO_CXX20_HDR_CONCEPTS )
@@ -587,10 +654,10 @@ public:
                      * allocation. we can observe a null-pointer here.
                      * */
                     continue;
-                detail::copy_payload( next_ptr->data, ret );
                 tagged_node_handle new_head( pool.get_handle( next ), head.get_next_tag() );
                 head_.store( new_head );
                 pool.template destruct< false >( head );
+                detail::copy_payload( next_ptr->data, ret );
                 return true;
             }
         }
@@ -655,5 +722,7 @@ private:
 #if defined( _MSC_VER )
 #    pragma warning( pop )
 #endif
+
+#undef BOOST_LOCKFREE_DETAIL_TSAN
 
 #endif /* BOOST_LOCKFREE_FIFO_HPP_INCLUDED */

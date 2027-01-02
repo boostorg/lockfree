@@ -16,7 +16,11 @@
 #    include <boost/test/unit_test.hpp>
 #endif
 
+#include <atomic>
 #include <memory>
+#include <stdexcept>
+#include <thread>
+#include <vector>
 
 
 using namespace boost::lockfree;
@@ -165,6 +169,118 @@ BOOST_AUTO_TEST_CASE( queue_convert_pop_test )
 
 
     BOOST_TEST_REQUIRE( f.empty() );
+}
+
+namespace {
+
+// pops another element during the first conversion, as if a concurrent consumer had won the race for the element
+struct reentrant_popper
+{
+    struct context
+    {
+        queue< int > q { 8 };
+        int          conversions  = 0;
+        int          popped_first = 0;
+    };
+
+    static context* ctx;
+
+    reentrant_popper() = default;
+    explicit reentrant_popper( int i ) :
+        value( i )
+    {
+        if ( ++ctx->conversions == 1 )
+            ctx->q.pop( ctx->popped_first );
+    }
+
+    int value = 0;
+};
+
+reentrant_popper::context* reentrant_popper::ctx = nullptr;
+
+struct throwing_conversion
+{
+    throwing_conversion() = default;
+    explicit throwing_conversion( int )
+    {
+        throw std::runtime_error( "conversion failed" );
+    }
+};
+
+} // namespace
+
+BOOST_AUTO_TEST_CASE( queue_convert_pop_converts_once )
+{
+    reentrant_popper::context ctx;
+    reentrant_popper::ctx = &ctx;
+
+    for ( int i : { 1, 2, 3 } )
+        ctx.q.push( i );
+
+    reentrant_popper out;
+    BOOST_TEST_REQUIRE( ctx.q.pop( out ) );
+    BOOST_TEST( ctx.conversions == 1 );
+    BOOST_TEST( out.value == 1 );
+    BOOST_TEST( ctx.popped_first == 2 );
+
+    int last = 0;
+    BOOST_TEST_REQUIRE( ctx.q.pop( last ) );
+    BOOST_TEST( last == 3 );
+    BOOST_TEST( ctx.q.empty() );
+
+    reentrant_popper::ctx = nullptr;
+}
+
+BOOST_AUTO_TEST_CASE( queue_convert_pop_throwing_conversion )
+{
+    queue< int > f( 8 );
+    for ( int i : { 1, 2, 3 } )
+        f.push( i );
+
+    throwing_conversion out;
+    BOOST_CHECK_THROW( f.pop( out ), std::runtime_error );
+    BOOST_CHECK_THROW( f.unsynchronized_pop( out ), std::runtime_error );
+
+    // the elements are consumed, even if the conversion throws
+    int last = 0;
+    BOOST_TEST_REQUIRE( f.pop( last ) );
+    BOOST_TEST( last == 3 );
+    BOOST_TEST( f.empty() );
+}
+
+// every element must be owned by exactly one consumer
+BOOST_AUTO_TEST_CASE( queue_convert_pop_concurrent )
+{
+    constexpr int thread_count = 4;
+    constexpr int iterations   = 50000;
+
+    queue< int* >                     f( 8 );
+    std::vector< std::atomic< int > > popped( thread_count * iterations );
+    for ( std::atomic< int >& count : popped )
+        count = 0;
+
+    std::vector< std::thread > threads;
+    for ( int t = 0; t != thread_count; ++t ) {
+        threads.emplace_back( [ &, t ] {
+            for ( int i = 0; i != iterations; ++i ) {
+                f.push( new int( t * iterations + i ) );
+
+                std::unique_ptr< int > out;
+                if ( f.pop( out ) )
+                    popped[ *out ] += 1;
+            }
+        } );
+    }
+    for ( std::thread& thread : threads )
+        thread.join();
+
+    for ( std::unique_ptr< int > out; f.pop( out ); )
+        popped[ *out ] += 1;
+
+    int errors = 0;
+    for ( std::atomic< int >& count : popped )
+        errors += count != 1;
+    BOOST_TEST( errors == 0 );
 }
 
 BOOST_AUTO_TEST_CASE( reserve_test )
