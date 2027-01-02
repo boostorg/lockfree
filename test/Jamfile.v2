@@ -56,3 +56,21 @@ rule test_all
 }
 
 test-suite lockfree : [ test_all r ] : <threading>multi ;
+
+# tsan tests not built by default
+for local test in queue_race_test
+{
+   run $(test).cpp
+      : # args
+      : # input files
+      : <threading>multi
+        <link>static
+        <define>BOOST_TEST_NO_OLD_TOOLS
+        <cxxflags>"-fsanitize=thread -g -fno-omit-frame-pointer"
+        <linkflags>-fsanitize=thread
+        <toolset>msvc:<build>no
+      : $(test)_tsan
+      ;
+
+   explicit $(test)_tsan ;
+}
