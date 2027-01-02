@@ -119,23 +119,31 @@ private:
 
         template < typename TagT >
         node( T const& v, handle_type null_handle, TagT /*next_tag*/ ) :
-            next( null_handle ),
             data( v )
-        {}
+        {
+            next.store( null_handle, memory_order_relaxed );
+        }
 
         template < typename TagT >
         node( T&& v, handle_type null_handle, TagT /*next_tag*/ ) :
-            next( null_handle ),
             data( std::move( v ) )
-        {}
+        {
+            next.store( null_handle, memory_order_relaxed );
+        }
 
         template < typename TagT >
-        node( handle_type null_handle, TagT /*next_tag*/ ) :
-            next( null_handle )
-        {}
+        node( handle_type null_handle, TagT /*next_tag*/ )
+        {
+            next.store( null_handle, memory_order_relaxed );
+        }
 
-        atomic< handle_type > next;
-        T                     data;
+        // may be read by threads that hold a stale freelist head, while the node is being recycled. the anonymous union
+        // prevents the (non-atomic) initialization of the atomic, so that the constructors can use an atomic store
+        union
+        {
+            atomic< handle_type > next;
+        };
+        T data;
     };
 
     typedef detail::extract_allocator_t< bound_args, node > node_allocator;

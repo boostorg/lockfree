@@ -93,25 +93,32 @@ private:
     static constexpr bool node_based         = !( has_capacity || fixed_sized );
     static constexpr bool compile_time_sized = has_capacity;
 
-    struct BOOST_MAY_ALIAS node
+    struct alignas( detail::cacheline_bytes ) BOOST_MAY_ALIAS node
     {
         typedef typename detail::select_tagged_handle< node, node_based >::tagged_handle_type tagged_node_handle;
         typedef typename detail::select_tagged_handle< node, node_based >::handle_type        handle_type;
 
         template < typename TagT >
         node( T const& v, handle_type null_handle, TagT next_tag ) :
-            next( tagged_node_handle( null_handle, next_tag ) ),
             data( v )
-        {}
+        {
+            next.store( tagged_node_handle( null_handle, next_tag ), memory_order_relaxed );
+        }
 
         template < typename TagT >
-        node( handle_type null_handle, TagT next_tag ) :
-            next( tagged_node_handle( null_handle, next_tag ) )
-        {}
+        node( handle_type null_handle, TagT next_tag )
+        {
+            next.store( tagged_node_handle( null_handle, next_tag ), memory_order_relaxed );
+        }
 
         node() = delete;
 
-        alignas( detail::cacheline_bytes ) atomic< tagged_node_handle > next;
+        // anonymous union: suppresses the non-atomic initialization of `next`, as threads that hold a stale head or
+        // tail may still read it while the node is being recycled
+        union
+        {
+            atomic< tagged_node_handle > next;
+        };
         T data;
     };
 
