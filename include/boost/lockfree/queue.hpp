@@ -454,7 +454,9 @@ public:
      * \post if pop operation is successful, object will be copied to ret.
      * \returns true, if the pop operation is successful, false if queue was empty.
      *
-     * \note Thread-safe and non-blocking. Might modify return argument even if operation fails.
+     * \note Thread-safe and non-blocking. Might modify return argument even if operation fails, if U is the same as T.
+     * \note If U differs from T, the element is converted after it has been removed from the queue.
+     *       If the conversion throws, the element is lost.
      * */
 #if !defined( BOOST_NO_CXX20_HDR_CONCEPTS )
     template < typename U >
@@ -489,12 +491,23 @@ public:
                          * allocation. we can observe a null-pointer here.
                          * */
                         continue;
-                    detail::copy_payload( next_ptr->data, ret );
 
                     tagged_node_handle new_head( pool.get_handle( next ), head.get_next_tag() );
-                    if ( head_.compare_exchange_weak( head, new_head ) ) {
-                        pool.template destruct< true >( head );
-                        return true;
+                    if constexpr ( std::is_same_v< T, U > ) {
+                        detail::copy_payload( next_ptr->data, ret );
+                        if ( head_.compare_exchange_weak( head, new_head ) ) {
+                            pool.template destruct< true >( head );
+                            return true;
+                        }
+                    } else {
+                        // the conversion may have side effects like taking ownership, so it must only happen once we
+                        // have won the element. by then another consumer may recycle the node, so we need a local copy
+                        T value( next_ptr->data );
+                        if ( head_.compare_exchange_weak( head, new_head ) ) {
+                            pool.template destruct< true >( head );
+                            detail::copy_payload( value, ret );
+                            return true;
+                        }
                     }
                 }
             }
@@ -555,7 +568,9 @@ public:
      *
      * \returns true, if the pop operation is successful, false if queue was empty.
      *
-     * \note Not thread-safe, but non-blocking. Might modify return argument even if operation fails.
+     * \note Not thread-safe, but non-blocking.
+     * \note The element is converted after it has been removed from the queue.
+     *       If the conversion throws, the element is lost.
      *
      * */
 #if !defined( BOOST_NO_CXX20_HDR_CONCEPTS )
@@ -587,10 +602,10 @@ public:
                      * allocation. we can observe a null-pointer here.
                      * */
                     continue;
-                detail::copy_payload( next_ptr->data, ret );
                 tagged_node_handle new_head( pool.get_handle( next ), head.get_next_tag() );
                 head_.store( new_head );
                 pool.template destruct< false >( head );
+                detail::copy_payload( next_ptr->data, ret );
                 return true;
             }
         }
