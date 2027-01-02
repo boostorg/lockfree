@@ -38,6 +38,7 @@ set(Tests
     queue_comprehensive_stress_test
     queue_fixedsize_stress_test
     queue_interprocess_test
+    queue_race_test
     queue_test
     queue_unbounded_stress_test
     spsc_queue_stress_test

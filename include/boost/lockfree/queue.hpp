@@ -29,6 +29,21 @@
 #include <memory>
 #include <type_traits>
 
+#if defined( __SANITIZE_THREAD__ )
+#    define BOOST_LOCKFREE_DETAIL_TSAN
+#elif defined( __has_feature )
+#    if __has_feature( thread_sanitizer )
+#        define BOOST_LOCKFREE_DETAIL_TSAN
+#    endif
+#endif
+
+#ifdef BOOST_LOCKFREE_DETAIL_TSAN
+// provided by the runtime of thread sanitizer, but not declared in its public headers
+extern "C" {
+void AnnotateIgnoreReadsBegin( const char* file, int line );
+void AnnotateIgnoreReadsEnd( const char* file, int line );
+}
+#endif
 
 #if defined( _MSC_VER )
 #    pragma warning( push )
@@ -134,6 +149,35 @@ private:
         head_.store( dummy_node, memory_order_relaxed );
         tail_.store( dummy_node, memory_order_release );
     }
+
+    // Accesses a payload, which may concurrently be overwritten by another thread. The caller has to discard the value,
+    // if it turns out to be stale.
+    //
+    // Thread sanitizer would report this as data race, so it is told to ignore the reads. In this case we need to
+    // return a copy, in order not to ignore any accesses to user-provided objects.
+#    ifdef BOOST_LOCKFREE_DETAIL_TSAN
+    static T read_possibly_stale_payload( T const& t )
+    {
+        struct ignore_reads
+        {
+            ignore_reads()
+            {
+                AnnotateIgnoreReadsBegin( __FILE__, __LINE__ );
+            }
+            ~ignore_reads()
+            {
+                AnnotateIgnoreReadsEnd( __FILE__, __LINE__ );
+            }
+        } guard;
+
+        return T( t );
+    }
+#    else
+    static T const& read_possibly_stale_payload( T const& t )
+    {
+        return t;
+    }
+#    endif
 
     struct implementation_defined
     {
@@ -501,7 +545,8 @@ public:
 
                     tagged_node_handle new_head( pool.get_handle( next ), head.get_next_tag() );
                     if constexpr ( std::is_same_v< T, U > ) {
-                        detail::copy_payload( next_ptr->data, ret );
+                        auto&& value = read_possibly_stale_payload( next_ptr->data );
+                        detail::copy_payload( value, ret );
                         if ( head_.compare_exchange_weak( head, new_head ) ) {
                             pool.template destruct< true >( head );
                             return true;
@@ -509,7 +554,7 @@ public:
                     } else {
                         // the conversion may have side effects like taking ownership, so it must only happen once we
                         // have won the element. by then another consumer may recycle the node, so we need a local copy
-                        T value( next_ptr->data );
+                        T value( read_possibly_stale_payload( next_ptr->data ) );
                         if ( head_.compare_exchange_weak( head, new_head ) ) {
                             pool.template destruct< true >( head );
                             detail::copy_payload( value, ret );
@@ -677,5 +722,7 @@ private:
 #if defined( _MSC_VER )
 #    pragma warning( pop )
 #endif
+
+#undef BOOST_LOCKFREE_DETAIL_TSAN
 
 #endif /* BOOST_LOCKFREE_FIFO_HPP_INCLUDED */
